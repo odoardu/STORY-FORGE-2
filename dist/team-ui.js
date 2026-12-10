@@ -97,7 +97,9 @@ const StoryForgeTeam = (() => {
       });
     } catch { throw Error('Sem conexão com a equipe. Tente novamente quando o servidor estiver disponível.'); }
     if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw Error('O serviço da equipe está indisponível neste endereço. Os projetos locais continuam na biblioteca.');
+      throw Object.assign(Error('O serviço da equipe está indisponível neste endereço. Os projetos locais continuam na biblioteca.'), {
+        staticSite: response.ok || response.status === 404
+      });
     }
     const value = await response.json();
     if (!response.ok) throw Object.assign(Error(value.error || 'Serviço indisponível.'), { status: response.status });
@@ -181,6 +183,7 @@ const StoryForgeTeam = (() => {
     status.textContent = 'Carregando perfis…';
     try { await loadProfiles(); } catch (error) {
       if (view === version) {
+        if (atEntrance && error.staticSite) { after(); return; }
         status.textContent = error.message;
         const actions = el('div', '', 'team-actions');
         actions.append(button('Tentar novamente', () => void profiles(after)));

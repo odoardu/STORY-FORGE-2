@@ -1,4 +1,4 @@
-const CACHE_NAME = "story-forge-shell-v97-audio-release";
+const CACHE_NAME = "story-forge-shell-v98-audio-release";
 const LOCAL_PREVIEW = ["localhost", "127.0.0.1", "[::1]"].includes(self.location.hostname);
 const APP_SHELL = [
   "/favicon.ico",
@@ -6,7 +6,7 @@ const APP_SHELL = [
   "/assets/pwa/icon-32-20261028-v3.png", "/assets/pwa/icon-48-20261028-v3.png", "/assets/pwa/icon-96-20261028-v3.png",
   "/assets/pwa/icon-192-20261028-v3.png", "/assets/pwa/icon-512-20261028-v3.png",
   "/studio-session.js", "/inline-text-editor.js", "/inline-text-editor.css", "/mobile-text-preview.js", "/mobile-text-preview.css", "/export-checks.js", "/export-checks.css",
-  "/studio-session.js?v=workspaces", "/project-library.js?v=workspace-motion-v2", "/project-library.css?v=workspace-motion-v3", "/team-ui.js?v=workspace-motion-v2", "/project-zip.js",
+  "/studio-session.js?v=workspaces", "/project-library.js?v=workspace-motion-v2", "/project-library.css?v=workspace-motion-v3", "/team-ui.js?v=public-editor-entry", "/project-zip.js",
   "/vinyl-shell.js?v=20261028-vinyl",
   "/vinyl-workbench.css?v=20261028-vinyl",
   "/vinyl-timeline.css?v=20261028-vinyl",
