@@ -1,5 +1,7 @@
 "use strict";
 const StudioSession = (() => {
+  const templates = new Map();
+  const contexts = new Map(), restored = new Set();
   const adapters = new Map(), timers = new Map(), saving = new Map(), urlAssets = new Map(), blobAssets = new WeakMap(), sourceBlobs = new Map();
   let database;
   const open = () => database ||= new Promise((resolve, reject) => {
@@ -61,7 +63,15 @@ const StudioSession = (() => {
     if (saving.has(name)) { saving.get(name).again = true; return saving.get(name).promise; }
     const task = { again: false }; saving.set(name, task); indicate('saving');
     task.promise = (async () => {
-      try { do { task.again = false; const data = await encode(adapter.capture()); await access('drafts', name, { version: 1, data }); } while (task.again); indicate('saved'); }
+      try {
+        do {
+          task.again = false;
+          const context = contexts.get(name);
+          const data = await encode(adapter.capture());
+          await access('drafts', name, { version: 1, data, ...(context && { context }) });
+        } while (task.again);
+        indicate('saved');
+      }
       catch (error) { indicate('error'); console.warn('Sessão não salva:', error.message); }
       finally { saving.delete(name); }
     })(); return task.promise;
@@ -69,12 +79,81 @@ const StudioSession = (() => {
   function schedule(name) { if (!adapters.has(name) || adapters.get(name).restoring) return; indicate('saving'); clearTimeout(timers.get(name)); timers.set(name, setTimeout(() => void save(name), 350)); }
   async function register(name, adapter) {
     adapter.restoring = true; adapters.set(name, adapter);
-    try { const record = await access('drafts', name); if (record?.version === 1) await adapter.restore(await decode(record.data)); indicate('saved'); }
+    if (adapter.template) {
+      try { templates.set(name, await packBoard(name, adapter.capture())); }
+      catch (error) { console.warn('Modelo inicial indisponível:', error.message); }
+    }
+    try {
+      const record = await access('drafts', name);
+      if (record?.version === 1) {
+        await adapter.restore(await decode(record.data));
+        if (record.context) contexts.set(name, record.context);
+      }
+      indicate('saved');
+    }
     catch (error) { indicate('error'); console.warn('Sessão não restaurada:', error.message); }
-    finally { adapter.restoring = false; }
+    finally {
+      adapter.restoring = false;
+      restored.add(name);
+      document.dispatchEvent(new Event('studio-session:' + name));
+    }
+  }
+  // A portable snapshot owns its media, rather than relying on this browser's IDs.
+  async function captureBoard(name) {
+    const adapter = adapters.get(name);
+    if (!adapter || adapter.restoring || adapter.busy?.()) throw Error('Aguarde o editor terminar de carregar.');
+    return packBoard(name, adapter.capture());
+  }
+  async function packBoard(name, value) {
+    const data = await encode(value);
+    const ids = new Set();
+    const collect = value => {
+      if (!value || typeof value !== 'object') return;
+      if ((value.$session === 'blob' || value.$session === 'url') && typeof value.id === 'string') ids.add(value.id);
+      Object.values(value).forEach(collect);
+    };
+    collect(data);
+    const media = {};
+    for (const id of ids) {
+      const blob = await access('media', id);
+      if (!(blob instanceof Blob)) throw Error('Mídia da prancheta indisponível.');
+      media[id] = blob;
+    }
+    return { version: 1, adapter: name, data, media };
+  }
+  async function restoreBoard(board) {
+    if (!board || board.version !== 1 || typeof board.adapter !== 'string' || !board.media || typeof board.media !== 'object') throw Error('Prancheta inválida.');
+    const adapter = adapters.get(board.adapter);
+    if (!adapter || adapter.restoring || adapter.busy?.()) throw Error('Editor indisponível ou ocupado.');
+    const mapped = new Map();
+    const remap = async value => {
+      if (!value || typeof value !== 'object') return value;
+      if ((value.$session === 'blob' || value.$session === 'url')) {
+        if (typeof value.id !== 'string' || !Object.hasOwn(board.media, value.id) || !(board.media[value.id] instanceof Blob)) throw Error('Mídia da prancheta indisponível.');
+        if (!mapped.has(value.id)) mapped.set(value.id, asset(board.media[value.id]));
+        return { ...value, id: await mapped.get(value.id) };
+      }
+      if (Array.isArray(value)) return Promise.all(value.map(remap));
+      const result = {}; for (const [key, item] of Object.entries(value)) result[key] = await remap(item); return result;
+    };
+    const data = await remap(board.data);
+    const decoded = await decode(data);
+    adapter.restoring = true;
+    try { await adapter.restore(decoded); } finally { adapter.restoring = false; }
+    schedule(board.adapter);
   }
   for (const type of ['input', 'change', 'pointerup', 'keydown']) document.addEventListener(type, () => adapters.forEach((_, name) => schedule(name)));
   document.addEventListener('visibilitychange', () => { if (document.hidden) adapters.forEach((_, name) => void save(name)); });
   window.addEventListener('pagehide', () => adapters.forEach((_, name) => void save(name)));
-  return { register, schedule, save, encode, decode, remember: (url, blob) => sourceBlobs.set(url, blob) };
+  function initialBoard(name) {
+    const board = templates.get(name);
+    if (!board) throw Error('Aguarde o modelo inicial carregar.');
+    return structuredClone(board);
+  }
+  return {
+    register, schedule, save, encode, decode, captureBoard, restoreBoard, initialBoard,
+    ready: name => restored.has(name), context: name => contexts.get(name),
+    setContext: (name, context) => contexts.set(name, context),
+    remember: (url, blob) => sourceBlobs.set(url, blob)
+  };
 })();

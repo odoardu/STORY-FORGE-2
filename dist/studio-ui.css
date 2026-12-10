@@ -467,6 +467,10 @@ body:not(.is-mobile-studio) #mediaPopover > .studio-panel-header { display: none
 .studio-panel[hidden], body:not(.mobile-controls-open) #mediaPopover {
   opacity: 0; translate: 0 10px; scale: .985; pointer-events: none;
 }
+@starting-style {
+  .studio-workbench .studio-panel:not([hidden]) { opacity: 0; translate: 0 6px; scale: .99; }
+}
+.studio-workbench .text-edit-popover:not([hidden]) { animation: none; }
 .ideas-dialog, .highlight-warning {
   opacity: 0; translate: 0 16px; scale: .98;
   transition: opacity 220ms ease, translate 360ms var(--motion-ease), scale 360ms var(--motion-ease), display 360ms allow-discrete, overlay 360ms allow-discrete;
@@ -489,6 +493,8 @@ body:not(.is-mobile-studio) #mediaPopover > .studio-panel-header { display: none
   .informative-remove, .dock-media-slot, .studio-panel, .polaroid-photo, .artboard-preview {
     transition: none !important; animation: none !important;
   }
+  .studio-workbench :is(.glass-tool,.studio-action,#addInformativePage,.polaroid-add) { translate: none !important; scale: 1 !important; }
+  
 }
 
 /* Preview sound is independent of the audio retained in the exported file. */

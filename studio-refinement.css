@@ -99,7 +99,7 @@ body.studio-workbench .experience-shell[data-format] #mediaPopover[hidden] {
 .studio-workbench #mediaPopover .circle-upload-action { order: 3; }
 .studio-workbench.mobile-controls-open .experience-shell:not([data-format="closing"]) #mediaPopover .closing-controls,
 .studio-workbench.mobile-controls-open .experience-shell:not([data-format="informative"]) #mediaPopover .media-upload-actions .informative-upload-action,
-.studio-workbench.mobile-controls-open .experience-shell[data-format="informative"] #mediaPopover .media-upload-actions > :not(.informative-upload-action) { display: none !important; }
+.studio-workbench.mobile-controls-open .experience-shell[data-format="informative"] #mediaPopover .media-upload-actions > :not(.informative-upload-action,.studio-audio-action) { display: none !important; }
 .studio-workbench #mobileSheetBackdrop { display: none !important; }
 /* The gear belongs to the artwork, so reflow never moves it independently. */
 .studio-workbench .polaroid-board { position: relative; }
@@ -252,7 +252,7 @@ body.studio-workbench .experience-shell[data-format] #mediaPopover[hidden] {
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     mask-image: linear-gradient(var(--haze-direction),transparent 55%,#000 100%); -webkit-mask-image: linear-gradient(var(--haze-direction),transparent 55%,#000 100%);
   }
-  .studio-workbench .experience-shell:not(.is-artboard-focused):has(.mobile-board-flow) .video-timeline { visibility: hidden; }
+  .studio-workbench .experience-shell:not(.is-artboard-focused):has(.mobile-board-flow) #videoTimeline { visibility: hidden; }
   .studio-workbench .experience-shell[data-format="informative"]:not(.is-artboard-focused) .mobile-board-flow #informativeArtboards,
   .studio-workbench .experience-shell[data-format="polaroid"]:not(.is-artboard-focused) .mobile-board-flow #polaroidArtboards:not([hidden]) { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
 }
@@ -263,15 +263,21 @@ body.studio-workbench {
   position: relative; isolation: isolate; background: #05090e !important;
   min-height: 100vh; min-height: 100lvh;
 }
-.studio-workbench > .ambient-scene {
-  display: block; position: fixed; inset: -32px; z-index: 0; pointer-events: none;
+.project-library:is(.project-hub,.team-entrance,.team-card-screen)::before {
+  content: ""; z-index: -1;
+}
+.studio-workbench > .ambient-scene,
+.project-library:is(.project-hub,.team-entrance,.team-card-screen)::before {
+  display: block; position: fixed; inset: -32px; pointer-events: none;
   min-height: calc(100vh + 64px); min-height: calc(100lvh + 64px);
   background: linear-gradient(180deg,#050b1099,#05090ec7),url("./assets/pwa/ambient-band.webp") center 42% / cover no-repeat;
   filter: blur(22px) saturate(.8); transform: scale(1.04);
 }
+.studio-workbench > .ambient-scene { z-index: 0; }
 .studio-workbench .experience-shell { z-index: 1; background: transparent !important; }
 @media (max-width: 800px), (max-width: 960px) and (pointer: coarse) {
-  .studio-workbench > .ambient-scene { filter: blur(18px) saturate(.8); }
+  .studio-workbench > .ambient-scene,
+  .project-library:is(.project-hub,.team-entrance,.team-card-screen)::before { filter: blur(18px) saturate(.8); }
   .studio-workbench .experience-shell:not(.is-artboard-focused):has(.mobile-board-flow):has(.informative-artboard:nth-child(2),.polaroid-board:nth-child(2)) .mobile-board-haze--top {
     --haze-direction: to top; top: 0; bottom: auto;
     height: calc(124px + env(safe-area-inset-top));
@@ -318,4 +324,33 @@ body.studio-workbench {
   }
   .studio-workbench .mobile-board-flow #informativeArtboards:not(:has(.informative-artboard:nth-child(2))) #addInformativePage,
   .studio-workbench .mobile-board-flow #polaroidArtboards:not(:has(.polaroid-board:nth-child(2))) .polaroid-add { bottom: 0; }
+}
+
+/* Each format shows only its own media controls. */
+body .experience-shell:not([data-format="feed"]) #mediaPopover .circle-upload-action,
+body .experience-shell:not([data-format="reels"]) #mediaPopover #reelsCutoutBtn,
+body .experience-shell #mediaPopover #reelsCutoutBtn[hidden] { display: none !important; }
+#reelsCutoutBtn[aria-busy="true"] { opacity: .55; }
+#studioAudioButton.has-audio { color: #f5a9d4; background: #e981be25; }
+body.studio-workbench .experience-shell[data-format] #mediaPopover .studio-audio-action[hidden] { display: none !important; }
+.studio-workbench #mediaPopover .studio-audio-action { position: relative; order: 5; }
+.studio-audio-action input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.studio-audio-action:focus-within { outline: 2px solid #e981be; outline-offset: 3px; }
+.studio-workbench #mediaPopover:has(.media-upload-actions .studio-audio-action) .media-upload-actions { flex-wrap: wrap; }
+.studio-audio-timeline .timeline-button[data-audio="remove"] { color: #ffc5d1; }
+.studio-audio-timeline .timeline-track { min-width: 0; }
+.studio-audio-timeline .timeline-selection { background-color: #e981be38; }
+
+
+.studio-workbench.has-audio-timeline .preview-card {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 8px;
+}
+.studio-workbench .preview-card #audioTimeline:not([hidden]) {
+  position: static;
+  transform: none;
+  width: min(560px, calc(100% - 24px));
+  max-width: 100%;
+  margin-inline: auto;
 }

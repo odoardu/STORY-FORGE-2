@@ -34,7 +34,7 @@ function harness({ supported = true, dropAudio = false, silentSource = false, fa
     } },
   };
   const source = readFileSync(new URL('./video-export.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '').replace('export async function', 'async function');
+    .replace(/^import .*;\r?\n/gm, '').replace(/^export (?=async function)/gm, '');
   const run = vm.runInNewContext(source + '\nexportVideoFrames', context);
   const options = { blob: new Blob(['video']), width: 1080, height: 1350, start: 0, end: 1,
     render(frame) { if (failRender) throw new Error('render failed'); return frame; } };

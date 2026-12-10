@@ -2508,7 +2508,7 @@ input, textarea, [contenteditable] { caret-color: var(--accent); }
 .timeline-pause-icon, .is-playing .timeline-play-icon { display: none; }
 .is-playing .timeline-pause-icon { display: block; }
 .timeline-track { position: relative; flex: 1; min-width: 0; height: 48px; margin: 0 5px; background: #111; border-radius: 6px; }
-#videoTimelineFrames { width: 100%; height: 100%; display: block; border-radius: 6px; opacity: .65; }
+.timeline-track > canvas { width: 100%; height: 100%; display: block; border-radius: inherit; opacity: .65; pointer-events: none; }
 .timeline-selection { position: absolute; inset: 0; border: 2px solid var(--pink); border-radius: 5px; pointer-events: none; }
 .timeline-track input[type="range"] { position: absolute; inset: 0; margin: 0; padding: 0; width: 100%; height: 48px; min-height: 0; appearance: none; -webkit-appearance: none; background: transparent; border: 0; box-shadow: none; border-radius: 0; }
 .timeline-handle { pointer-events: none; z-index: 3; }
@@ -2561,7 +2561,7 @@ body.has-artwork-video { --studio-overlay-bottom: 188px; }
 .experience-shell[data-format="reels"] .media-upload-actions .upload-image,
 .experience-shell[data-format="feed"] .media-upload-actions .circle-upload-action,
 .experience-shell[data-format="stories"] .media-upload-actions .circle-upload-action,
-.experience-shell[data-format="informative"] .media-upload-actions .informative-upload-action { display: grid !important; }
+.experience-shell[data-format="informative"] .media-upload-actions .informative-upload-action, .experience-shell[data-format="reels"] .media-upload-actions .reels-cutout-action { display: grid !important; }
 .experience-shell[data-format="closing"] .closing-controls { display: flex; align-items: center; gap: 8px; }
 #randomFeedImageButton { display: none !important; }
 .informative-upload svg { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 1.6; }
@@ -2613,7 +2613,11 @@ body.has-artwork-video { --studio-overlay-bottom: 188px; }
 
 /* Independent circular image overlay, in artwork pixels (including the 2px rim). */
 .experience-shell[data-format="feed"] .circle-inset:not([hidden]),
-.experience-shell[data-format="stories"] .circle-inset:not([hidden]) { display: block !important; position: absolute; z-index: 10; border-radius: 50%; cursor: grab; touch-action: none; }
+.experience-shell[data-format="stories"] .circle-inset:not([hidden]),
+.experience-shell[data-format="reels"] .circle-inset:not([hidden]) { display: block !important; position: absolute; z-index: 10; border-radius: 50%; cursor: grab; touch-action: none; }
+.circle-upload-subdock { display: inline-flex; align-items: center; justify-content: center; width: var(--dock-attachment-size, 46px); min-width: var(--dock-attachment-size, 46px); height: 46px; min-height: 46px; border-radius: 50%; background: #ffffff12; cursor: pointer; color: inherit; transition: background 180ms ease, transform 180ms ease; }
+.circle-upload-subdock:hover { background: #ffffff24; }
+.dock-format-unit[data-format-unit="reels"].has-media-attachment .dock-media-slot { width: auto; min-width: 96px; display: flex; align-items: center; gap: 4px; }
 .circle-inset canvas { width: 100%; height: 100%; display: block; pointer-events: none; }
 .circle-inset:active { cursor: grabbing; }
 .circle-inset.is-framing { cursor: move; }
@@ -2646,3 +2650,15 @@ body.has-artwork-video { --studio-overlay-bottom: 188px; }
 .experience-shell.has-circle-image[data-format="feed"] .feed-stage-content,
 .experience-shell.has-circle-image[data-format="feed"] .logo-layer,
 .experience-shell.has-circle-image[data-format="feed"] .circle-inset canvas { opacity: 0; }
+
+.media-upload-actions .reels-cutout-action {
+  cursor: pointer;
+  border-radius: 50%;
+  transition: background 180ms ease, transform 180ms ease, border-color 180ms ease;
+}
+.media-upload-actions .reels-cutout-action.is-active,
+.media-upload-actions .reels-cutout-action[aria-pressed="true"] {
+  background: rgba(233, 129, 190, 0.28) !important;
+  color: #f2b5d8 !important;
+  border-color: rgba(233, 129, 190, 0.7) !important;
+}

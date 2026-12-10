@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, relative, isAbsolute, sep } from "node:path";
 import contentIdeas from "./api/content-ideas.js";
+import { createTeamHandler } from "./lib/team.mjs";
 
 const root = resolve(process.cwd());
 const preferredPort = Number(process.env.PORT || 4173);
+const team = createTeamHandler({ origin: process.env.STORYFORGE_ORIGIN, setupKey: process.env.STORYFORGE_SETUP_KEY });
 const exportsDir = join(root, "exports");
 const logosDir = join(root, "assets", "logos");
 const textureDirs = [join(root, "assets", "textures"), join(root, "assets", "texture")];
@@ -31,10 +33,13 @@ const mime = new Map([
 ]);
 
 function safePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split("?")[0]);
+  let decoded;
+  try { decoded = decodeURIComponent(urlPath.split("?")[0]); } catch { return null; }
   const cleanPath = decoded === "/" ? "/index.html" : decoded;
   const absolute = normalize(join(root, cleanPath));
-  if (!absolute.startsWith(root)) return null;
+  const path = relative(root, absolute);
+  if (isAbsolute(path) || path === '..' || path.startsWith('..' + sep) ||
+      path.split(sep).some(part => part.startsWith('.')) || /\.sqlite(?:-wal|-shm)?$/i.test(path)) return null;
   return absolute;
 }
 
@@ -201,6 +206,10 @@ async function randomFeedImage(req, res) {
 }
 
 const server = createServer(async (req, res) => {
+  if ((req.url || "").startsWith("/api/team/")) {
+    await team(req, res);
+    return;
+  }
   // Use the same integration locally and on Vercel.
   if (req.method === "GET" && (req.url || "").split("?")[0] === "/api/content-ideas") {
     await contentIdeas(req, res);

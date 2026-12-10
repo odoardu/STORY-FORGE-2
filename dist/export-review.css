@@ -18,7 +18,10 @@
 .export-review .export-review-confirm { background: #ed75b9; color: #24141d; }
 .export-review .export-review-confirm:hover { background: #f69dcc; }
 @media (max-width: 480px) { .export-review { padding: 20px; } .export-review footer button { flex: 1; } }
-@media (prefers-reduced-motion: no-preference) { .export-review[open] { animation: review-in .22s cubic-bezier(.16,1,.3,1); } @keyframes review-in { from { opacity: .5; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } } }
+@media (prefers-reduced-motion: no-preference) {
+  .export-review[open] { animation: review-in 200ms cubic-bezier(.22,1,.36,1); }
+  @keyframes review-in { from { opacity: .7; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
+}
 
 .export-review li a { display: inline-flex; align-items: center; min-height: 44px; color: #f4acd6; text-decoration: underline; text-underline-offset: 4px; }
 .export-review li a:focus-visible { outline: 2px solid #ed75b9; outline-offset: 3px; border-radius: 4px; }

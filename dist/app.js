@@ -318,6 +318,8 @@ const state = {
   circle: { behind: true, mask: null, maskSource: null, maskToken: 0, maskBusy: false, maskTask: null, image: null, url: "", token: 0, x: .78, y: .28, size: 360, zoom: 1, panX: 0, panY: 0, framing: false },
   closingBlur: 34, closingShade: 12, infoBackgroundBlur: 19, infoShade: 28,
   format: "feed",
+  audioTracks: {},
+  infoAudio: null,
   videoUrl: "",
   videoName: "",
   mediaKind: "image",
@@ -326,6 +328,10 @@ const state = {
   videoDuration: 0,
   videoLoadingToken: 0,
   reelTarget: "video",
+  reelPhoto: null,
+  reelSubjectEnabled: false,
+  reelMask: null,
+  reelMaskJob: null,
   reelVideo: { zoom: 1, panX: 0, panY: 0 },
   reelImage: { zoom: 1, panX: 0, panY: 0 },
   exportingVideo: false,
@@ -397,7 +403,7 @@ const state = {
 };
 
 const MAX_INFORMATIVE_PAGES = 6;
-const informativePageKeys = ["infoTitle", "infoBody", "infoBodyBold", "infoImageUrl", "infoImageName", "infoImageObjectUrl", "infoImage", "infoVideo", "infoUploadToken", "infoVideoTrimStart", "infoVideoTrimEnd", "infoZoom", "infoPanX", "infoPanY"];
+const informativePageKeys = ["infoAudio", "infoTitle", "infoBody", "infoBodyBold", "infoImageUrl", "infoImageName", "infoImageObjectUrl", "infoImage", "infoVideo", "infoUploadToken", "infoVideoTrimStart", "infoVideoTrimEnd", "infoZoom", "infoPanX", "infoPanY"];
 const informativePageDefaults = Object.fromEntries(informativePageKeys.map(key => [key, state[key]]));
 function createInformativePage() {
   const page = { ...informativePageDefaults, infoBodyBold: [] };
@@ -574,7 +580,9 @@ function beginMediaLoading(message = "Preparando mídia…", target = {}) {
   host.setAttribute("aria-busy", "true");
   bar.removeAttribute("aria-valuenow");
   label.textContent = message;
-  return (success, message = null) => {
+  const safetyTimeout = setTimeout(() => { finish(false, "Tempo limite excedido"); }, 12000);
+  const finish = (success, message = null) => {
+    clearTimeout(safetyTimeout);
     if (!activeMediaLoads.delete(job)) return;
     if (success && typeof ExportReview !== "undefined") ExportReview.touch(editFormat);
     finishBorder(success);
@@ -586,6 +594,7 @@ function beginMediaLoading(message = "Preparando mídia…", target = {}) {
     if (success) bar.setAttribute("aria-valuenow", "100");
     mediaLoadingHideTimer = setTimeout(() => { host.hidden = true; }, success ? 850 : 3500);
   };
+  return finish;
 }
 
 init();
@@ -619,6 +628,25 @@ async function init() {
   state.previousTitleText = elements.titleInput.value;
   bindEvents();
   bindVideoControls();
+  StudioAudio.init({
+    owner: () => state.format === "informative" ? state.informativePages[state.activeInformativePage] : state.format,
+    get: currentAudio,
+    set(track) {
+      if (state.format === "informative") state.infoAudio = track;
+      else if (track) state.audioTracks[state.format] = track;
+      else delete state.audioTracks[state.format];
+    },
+    busy: () => state.exportingVideo || ExportReview.isRunning(),
+    focusMedia: () => document.querySelector(".art-tools button[aria-label*=mídia i]")?.focus({ preventScroll: true }),
+    refresh(open) { if (open) closeMediaPopover(); syncVideoControls(); },
+    changed(added) {
+      if (added) closeMediaPopover();
+      ExportReview.touch(state.format);
+      StudioSession.schedule("studio");
+      syncVideoControls();
+    },
+    status: setStatus
+  });
   bindReelsDirectManipulation();
   applyFormat("feed", { keepPanel: true });
   closeMediaPopover();
@@ -635,6 +663,7 @@ async function init() {
   if (state.format === "polaroid") PolaroidStudio.refresh();
   requestAnimationFrame(updateControlPanelFade);
   initExportReview();
+  defaultProjectCovers = Object.fromEntries(projectArtCandidates(true).map(entry => [entry.key, projectArtPreview(entry).cover]));
   await initStudioSession();
   // A restauração da sessão fecha o painel de mídia por padrão. Em Reels ele
   // também é o painel de enquadramento, portanto deve continuar disponível.
@@ -1051,6 +1080,7 @@ function bindEvents() {
   document.getElementById("workspaceImageButton").addEventListener("click", toggleMediaPopover);
   document.getElementById("dockImage").addEventListener("click", toggleMediaPopover);
   document.getElementById("reelsMedia")?.addEventListener("click", toggleMediaPopover);
+  document.getElementById("reelsCutoutBtn")?.addEventListener("click", toggleReelsSubjectCutout);
   document.querySelector(".informative-upload-action").addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); elements.informativeImageInput.click(); }
   });
@@ -1147,11 +1177,6 @@ function bindEvents() {
       button.dataset.format === "informative" ? selectInformativePage(0) : applyFormat(button.dataset.format);
       state.dockAttachmentFormat = showAttachment ? next : null;
       syncDockAffordances();
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const host = document.querySelector(".stage-host");
-        host.getAnimations().forEach(animation => animation.cancel());
-        host.animate([{ opacity: .5, transform: "scale(.985)" }, { opacity: 1, transform: "scale(1)" }], { duration: 280, easing: "cubic-bezier(.16,1,.3,1)" });
-      }
     });
   });
   document.getElementById("addInformativePage").addEventListener("click", addInformativePage);
@@ -1240,6 +1265,7 @@ function bindEvents() {
   elements.titleInput.addEventListener("input", () => {
     state.titleHighlights = EditorCore.remapRanges(state.previousTitleText, elements.titleInput.value, state.titleHighlights);
     state.previousTitleText = elements.titleInput.value;
+    enforcePartialTitleHighlight();
     updateText();
     updateFeedText();
   });
@@ -1307,7 +1333,11 @@ function bindEvents() {
   elements.dockPanels.forEach((panel) => {
     panel.addEventListener("scroll", updateControlPanelFade);
   });
-  elements.exportButton.addEventListener("click", exportPrimary);
+  elements.exportButton.addEventListener("click", () => {
+    const workspace = window.StoryForgeWorkspace;
+    if (workspace && !ExportReview.isBatchFormat(state.format)) workspace.chooseExport(exportSingleArtwork);
+    else void exportPrimary();
+  });
   elements.pngExportButton.addEventListener("click", exportCurrentPng);
 }
 
@@ -1346,6 +1376,10 @@ function bindLogoControl(stateKey, input, output) {
   });
 }
 
+function currentAudio() {
+  return state.format === "informative" ? state.infoAudio : state.audioTracks[state.format];
+}
+
 function getTimelineVideo() { return state.format === "informative" ? state.infoVideo : elements.video; }
 function getTimelineState() { return state.format === "informative" ? state.informativePages[state.activeInformativePage] : state; }
 function getTimelineUrl() { return state.format === "informative" ? state.infoVideo?.src || "" : state.videoUrl; }
@@ -1366,6 +1400,33 @@ function togglePreviewMute() {
   updatePlaybackIcons();
 }
 
+const titleDrafts = {
+  reels: { text: "ESCREVA AQUI O TÍTULO\nDA SUA PUBLICAÇÃO", highlights: [], color: "pink", fontSize: FEED.title.baseFontSize },
+};
+
+function titleDraftKey(format = state.format) {
+  return format === "reels" ? "reels" : "feed";
+}
+
+function readTitleDraft() {
+  return { text: elements.titleInput.value, highlights: state.titleHighlights,
+    color: state.titleHighlightColor, fontSize: state.titleFontSize };
+}
+
+function writeTitleDraft(draft) {
+  elements.titleInput.value = draft.text;
+  state.previousTitleText = draft.text;
+  state.titleHighlights = draft.highlights;
+  state.titleHighlightColor = draft.color;
+  state.titleFontSize = draft.fontSize;
+  writeRangeRealValue(elements.titleFontSizeInput, draft.fontSize, elements.titleFontSizeValue);
+  document.querySelectorAll("#popoverTitleHighlightGroup .color-chip, #panelTitleHighlightGroup .color-chip").forEach(chip => {
+    const active = chip.dataset.color === draft.color;
+    chip.classList.toggle("is-active", active);
+    chip.setAttribute("aria-pressed", String(active));
+  });
+}
+
 function applyFormat(format, options = {}) {
   if (state.exportingVideo) return;
   if (!FORMATS[format]) return;
@@ -1383,20 +1444,14 @@ function applyFormat(format, options = {}) {
   const formatChanged = format !== state.format;
   if (formatChanged) state.artboardFocused = false;
   saveLogoSettingsForCurrentFormat();
+  const previousDraft = titleDraftKey();
+  const nextDraft = titleDraftKey(format);
+  if (previousDraft !== nextDraft) {
+    document.dispatchEvent(new Event("inline:finish"));
+    titleDrafts[previousDraft] = readTitleDraft();
+    writeTitleDraft(titleDrafts[nextDraft]);
+  }
   state.format = format;
-  if (format === "reels" && !elements.titleInput.value.trim()) {
-    elements.titleInput.value = "ESCREVA AQUI O TÍTULO\nDA SUA PUBLICAÇÃO";
-    state.previousTitleText = elements.titleInput.value;
-    state.titleHighlights = [{ start: 0, end: elements.titleInput.value.length }];
-    state.titleHighlightColor = "pink";
-  }
-  if (format === "reels" && !state.reelsTitleDefaultsApplied) {
-    state.reelsTitleDefaultsApplied = true;
-    state.titleHighlights = [{ start: 0, end: elements.titleInput.value.length }];
-    state.titleHighlightColor = "pink";
-    state.titleFontSize = Math.round(state.titleFontSize * 1.1);
-    writeRangeRealValue(elements.titleFontSizeInput, state.titleFontSize, elements.titleFontSizeValue);
-  }
   PolaroidStudio.show(format === "polaroid");
   StudioUI.closeOtherPanels();
   StudioUI.sync();
@@ -1461,6 +1516,8 @@ function applyFormat(format, options = {}) {
   updateLogoTransform();
   updateStoriesPreview();
   updateReelsPreview();
+  syncReelsControls();
+  void ensureReelsMask();
   syncVideoControls();
   syncCircleInset();
   ensureCircleForeground();
@@ -1601,7 +1658,10 @@ function getArtworkMedia() {
 function syncVideoControls() {
   const active = hasTimelineVideo();
   const timeline = getTimelineState();
-  const visibilityChanged = elements.shell.classList.contains("has-artwork-video") !== active;
+  const audioOpen = !!StudioAudio.sync();
+  const audioChanged = document.body.classList.contains("has-audio-timeline") !== audioOpen;
+  document.body.classList.toggle("has-audio-timeline", audioOpen);
+  const visibilityChanged = elements.shell.classList.contains("has-artwork-video") !== active || audioChanged;
   document.getElementById("videoTimeline").hidden = !active;
   elements.panelMuteButton.hidden = !active;
   elements.frame.parentElement.append(elements.panelMuteButton);
@@ -1618,7 +1678,7 @@ function syncVideoControls() {
   selection.style.left = `${timeline.videoDuration ? timeline.videoTrimStart / timeline.videoDuration * 100 : 0}%`;
   selection.style.right = `${timeline.videoDuration ? 100 - timeline.videoTrimEnd / timeline.videoDuration * 100 : 0}%`;
   document.getElementById("videoTrimDuration").textContent = `${(timeline.videoTrimEnd - timeline.videoTrimStart).toFixed(1).replace(".", ",")} s`;
-  const label = active || hasInformativeVideo() ? "Exportar vídeo" : "Exportar PNG";
+  const label = active || currentAudio() ? "Exportar vídeo" : "Exportar PNG";
   elements.exportLabel.textContent = label;
   elements.exportButton.setAttribute("aria-label", label);
   elements.exportButton.dataset.tooltip = label;
@@ -1794,7 +1854,8 @@ async function loadRandomFeedImage(options = {}) {
 
 async function applyFeedImage(url, name, meta, isObjectUrl = false) {
   const uploadId = state.feedImageLoadId = (state.feedImageLoadId || 0) + 1;
-  const target = ["stories", "reels"].includes(state.format) ? FORMATS[state.format] : FORMATS.feed;
+  const format = state.format;
+  const target = ["stories", "reels"].includes(format) ? FORMATS[format] : FORMATS.feed;
   const finishLoading = isObjectUrl ? beginMediaLoading("Abrindo imagem…", { format: "feed" }) : null;
   let mediaReady = false;
   try {
@@ -1805,6 +1866,24 @@ async function applyFeedImage(url, name, meta, isObjectUrl = false) {
       if (!await confirmImageResolution(image, target.width, target.height)) { URL.revokeObjectURL(url); return; }
     }
     if (uploadId !== state.feedImageLoadId) { if (isObjectUrl) URL.revokeObjectURL(url); return; }
+
+    if (format === "reels") {
+      if (state.reelPhoto?.objectUrl) URL.revokeObjectURL(state.reelPhoto.objectUrl);
+      state.reelPhoto = { image, url, objectUrl: isObjectUrl ? url : "" };
+      state.reelMask = state.reelMaskJob = null;
+      const geometry = EditorCore.imageGeometry(image.naturalWidth, image.naturalHeight, REELS.image.width, REELS.image.height);
+      state.reelImage = { zoom: geometry.minZoom, panX: 0, panY: 0 };
+      state.reelTarget = "image";
+      if (state.format === "reels") {
+        closeMediaPopover();
+        refreshVideoArtwork();
+        updateReelsPreview();
+        syncReelsControls();
+        void ensureReelsMask();
+      }
+      StudioSession.schedule("studio");
+      return;
+    }
 
     if (state.feedImageObjectUrl && state.feedImageObjectUrl !== url) {
       URL.revokeObjectURL(state.feedImageObjectUrl);
@@ -1825,12 +1904,7 @@ async function applyFeedImage(url, name, meta, isObjectUrl = false) {
     if (isObjectUrl) closeMediaPopover();
     updateClosingPreview();
     updateStoriesPreview();
-    if (state.format === "reels") {
-      const geometry = EditorCore.imageGeometry(image.naturalWidth, image.naturalHeight, REELS.image.width, REELS.image.height);
-      state.reelImage = { zoom: geometry.minZoom, panX: 0, panY: 0 };
-      state.reelTarget = "image";
-    }
-    else { state.zoom = 1; state.panX = 0; state.panY = 0; }
+    state.zoom = 1; state.panX = 0; state.panY = 0;
     updateMediaTransform();
     elements.feedImage.src = url;
     if (elements.feedBlurImage) {
@@ -1915,13 +1989,16 @@ function selectKickerLogo(index, record = true) {
   if (record && before !== index) EditorHistory.record(before, index, saved => selectKickerLogo(saved, false), "Trocar logo Mundo Soldier");
 }
 
-function updateFeedText() {
-  if (state.format === "reels") updateReelsPreview();
-  // Text edits and history restores must also respect the partial-highlight rule.
+function enforcePartialTitleHighlight() {
   if (state.format !== "reels" && EditorCore.isFullyHighlighted(elements.titleInput.value, state.titleHighlights)) {
     state.titleHighlights = [];
     setStatus("Tarja removida: destaque apenas palavras ou trechos do título.");
   }
+}
+
+function updateFeedText() {
+  invalidateReelsTitleCache();
+  if (state.format === "reels") { updateReelsPreview(); return; }
   if (!elements.feedTitleLayer) return;
 
   elements.feedKickerPreview.textContent = normalizeLine(elements.feedKickerInput.value || "CHAPEU");
@@ -2403,7 +2480,9 @@ function getFeedKickerPosition(titleLayouts) {
 }
 
 function getFeedTitleLayouts(fittedFontSize) {
-  const items = EditorCore.titleLines(elements.titleInput.value, state.titleHighlights);
+  const title = elements.titleInput.value;
+  const highlights = state.format === "reels" ? [{ start: 0, end: title.length }] : state.titleHighlights;
+  const items = EditorCore.titleLines(title, highlights);
   const fontSize = fittedFontSize || getFeedTypography("title").fontSize * (state.format === "reels" ? 1.1 : 1);
   const fontScale = fontSize / FEED.title.baseFontSize;
   const layouts = [];
@@ -2939,34 +3018,26 @@ function trimTitleStrips(count) {
     const strip = state.titleStrips.pop();
     strip.classList.add("is-leaving");
     strip.classList.remove("is-visible");
-    const leave = strip.animate(
+    const leave = StudioMotion.animate(strip,
       [
         { opacity: 1, transform: "translateY(0) scale(1)" },
-        { opacity: 0, transform: "translateY(24px) scale(0.97)" },
+        { opacity: 0, transform: "translateY(8px) scale(0.99)" },
       ],
-      {
-        duration: 260,
-        easing: "cubic-bezier(0.4, 0, 0.2, 1)",
-        fill: "forwards",
-      },
+      150,
     );
+    if (!leave) { strip.remove(); continue; }
     leave.finished.then(() => strip.remove()).catch(() => strip.remove());
-    window.setTimeout(() => strip.remove(), 340);
   }
 }
 
 function animateTitleStripIn(strip) {
   const center = strip.classList.contains("feed-headline-strip") ? "translateX(-50%) " : "";
-  strip.animate(
+  StudioMotion.animate(strip,
     [
-      { opacity: 0.72, transform: `${center}translateY(-20px) scale(0.975)` },
+      { opacity: 0.82, transform: `${center}translateY(-8px) scale(0.99)` },
       { opacity: 1, transform: `${center}translateY(0) scale(1)` },
     ],
-    {
-      duration: 460,
-      easing: "cubic-bezier(0.2, 0.9, 0.2, 1)",
-      fill: "none",
-    },
+    220,
   );
 }
 
@@ -2976,7 +3047,7 @@ function updateMediaTransform() {
   if (state.format === "reels") {
     const target = state.reelTarget === "video" ? "video" : "image";
     const transform = target === "video" ? state.reelVideo : state.reelImage;
-    const media = target === "video" ? elements.video : state.feedImage;
+    const media = target === "video" ? elements.video : reelsPhoto();
     const box = target === "video" ? REELS.video : REELS.image;
     if (media && (media.videoWidth || media.naturalWidth)) {
       const geometry = EditorCore.imageGeometry(media.videoWidth || media.naturalWidth, media.videoHeight || media.naturalHeight, box.width, box.height, transform.zoom, transform.panX / 100 * box.width, transform.panY / 100 * box.height);
@@ -3041,6 +3112,60 @@ function updateMediaTransform() {
   refreshVideoArtwork();
 }
 
+function reelsPhoto() { return state.reelPhoto?.image || state.feedImage; }
+
+async function createSubjectMask(source, limit, timeout) {
+  const scale = Math.min(1, limit / Math.max(source.naturalWidth, source.naturalHeight));
+  const mask = document.createElement("canvas");
+  mask.width = Math.max(1, Math.round(source.naturalWidth * scale));
+  mask.height = Math.max(1, Math.round(source.naturalHeight * scale));
+  const ctx = mask.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, mask.width, mask.height);
+  const pixels = ctx.getImageData(0, 0, mask.width, mask.height);
+  const blob = new Blob([pixels.data], { type: `image/x-rgba8;width=${mask.width};height=${mask.height}` });
+  const result = await analyzeForeground(blob, timeout);
+  const data = new Uint8ClampedArray(await result.arrayBuffer());
+  ctx.putImageData(new ImageData(data, mask.width, mask.height), 0, 0);
+  return { mask, data };
+}
+
+function toggleReelsSubjectCutout() {
+  if (state.format !== "reels" || state.reelMaskJob) return;
+  if (!reelsPhoto()) { setStatus("Adicione a foto inferior do Reels primeiro."); return; }
+  state.reelSubjectEnabled = !state.reelSubjectEnabled;
+  ensureReelsMask();
+  syncReelsControls();
+  updateReelsPreview();
+  StudioSession.schedule("studio");
+}
+
+async function ensureReelsMask() {
+  const source = reelsPhoto();
+  if (state.format !== "reels" || !source || !state.reelSubjectEnabled || state.reelMask?.source === source || state.reelMaskJob?.source === source) return;
+  const job = state.reelMaskJob = { source };
+  syncReelsControls();
+  const finish = beginMediaLoading("Separando o assunto do Reels…", { format: "reels" });
+  try {
+    const { mask, data } = await createSubjectMask(source, 1024, 25000);
+    if (state.reelMaskJob !== job || source !== reelsPhoto()) { finish(true); return; }
+    let first = 3;
+    while (first < data.length && data[first] < 128) first += 4;
+    if (first >= data.length) throw Error("Nenhum assunto encontrado.");
+    state.reelMask = { source, mask, top: Math.floor(first / 4 / mask.width) / mask.height };
+    updateReelsPreview();
+    finish(true, "Assunto recortado");
+  } catch {
+    if (state.reelMaskJob !== job) { finish(true); return; }
+    state.reelSubjectEnabled = false;
+    finish(false, "Não foi possível recortar o assunto do Reels.");
+  } finally {
+    if (state.reelMaskJob === job) {
+      state.reelMaskJob = null;
+      syncReelsControls();
+    }
+  }
+}
+
 function syncReelsControls() {
   const framing = document.getElementById("reelsFraming");
   const controls = document.getElementById("reelsRangeControls");
@@ -3052,6 +3177,11 @@ function syncReelsControls() {
   }
   if (framing) framing.hidden = true;
   if (controls) controls.hidden = true;
+  const cutout = document.getElementById("reelsCutoutBtn");
+  cutout.hidden = !active;
+  cutout.setAttribute("aria-pressed", String(active && state.reelSubjectEnabled));
+  cutout.setAttribute("aria-busy", String(active && !!state.reelMaskJob));
+  cutout.disabled = !!state.reelMaskJob;
   if (!active) return;
   const transform = state.reelTarget === "video" ? state.reelVideo : state.reelImage;
   document.querySelectorAll("[data-reel-target]").forEach(button => {
@@ -3394,24 +3524,32 @@ function exportIdentity(object) {
   if (!exportObjectIds.has(object)) exportObjectIds.set(object, ++exportObjectId);
   return exportObjectIds.get(object);
 }
+function audioSignature(track) {
+  return track ? [exportIdentity(track.file), track.from, track.to] : null;
+}
 function exportReviewEntries() {
   const pick = (object, keys) => keys.map(key => object[key]);
-  const common = [elements.titleInput.value, elements.feedKickerInput.value, elements.feedSubtitleInput.innerHTML,
-    ...pick(state, ["mediaKind", "videoUrl", "videoTrimStart", "videoTrimEnd", "feedImageUrl", "zoom", "panX", "panY", "maskBlur", "blurGradientOpacity", "titleHighlights", "titleHighlightColor", "titleFontSize", "kickerMode", "kickerLogoIndex", "subtitleFontSize", "subtitleLetterSpacing", "subtitleLineHeight", "subtitleWordSpacing", "subtitleScaleX", "subtitleScaleY", "subtitleTextAlign", "subtitleTextTransform", "subtitleRotation", "subtitlePositionX", "subtitlePositionY", "subtitleMaxWidth", "subtitleMarks", "logoUrl"]),
+  const feedTitle = state.format === "reels" ? titleDrafts.feed : readTitleDraft();
+  const common = [feedTitle.text, feedTitle.highlights, feedTitle.color, feedTitle.fontSize, elements.feedKickerInput.value, elements.feedSubtitleInput.innerHTML,
+    ...pick(state, ["mediaKind", "videoUrl", "videoTrimStart", "videoTrimEnd", "feedImageUrl", "zoom", "panX", "panY", "maskBlur", "blurGradientOpacity", "kickerMode", "kickerLogoIndex", "subtitleFontSize", "subtitleLetterSpacing", "subtitleLineHeight", "subtitleWordSpacing", "subtitleScaleX", "subtitleScaleY", "subtitleTextAlign", "subtitleTextTransform", "subtitleRotation", "subtitlePositionX", "subtitlePositionY", "subtitleMaxWidth", "subtitleMarks", "logoUrl"]),
     ...pick(state.circle, ["url", "x", "y", "size", "zoom", "panX", "panY", "behind"]), exportIdentity(state.circle.image)];
-  const entries = ["feed", "stories", "story"].map(format => ({ key: format, format, label: format === "feed" ? "Feed" : "Stories / Reels",
-    video: state.mediaKind === "video" && !!state.videoUrl, signature: JSON.stringify([common, state.logoSettings[format]]) }));
+  const entries = [{ key: "feed", format: "feed", label: "Feed",
+    video: !!state.audioTracks.feed || state.mediaKind === "video" && !!state.videoUrl, signature: JSON.stringify([common, state.logoSettings.feed, audioSignature(state.audioTracks.feed)]) }];
   state.informativePages.forEach((page, index) => entries.push({ key: page, format: "informative", board: true,
-    label: `Informativo ${index + 1}`, index, video: !!page.infoVideo,
-    signature: JSON.stringify([...pick(page, ["infoTitle", "infoBody", "infoBodyBold", "infoImageUrl", "infoVideoTrimStart", "infoVideoTrimEnd", "infoZoom", "infoPanX", "infoPanY"]), state.infoBackgroundBlur, state.infoShade]) }));
-  entries.push(...PolaroidStudio.exportEntries());
-  entries.push({ key: "closing", format: "closing", label: "Encerramento", signature: JSON.stringify([
-    exportIdentity(state.closingImage), state.closingBlur, state.closingShade, state.titleHighlightColor, state.logoSettings.closing]) });
+    label: `Informativo ${index + 1}`, index, video: !!page.infoVideo || !!page.infoAudio,
+    signature: JSON.stringify([...pick(page, ["infoTitle", "infoBody", "infoBodyBold", "infoImageUrl", "infoVideoTrimStart", "infoVideoTrimEnd", "infoZoom", "infoPanX", "infoPanY"]), state.infoBackgroundBlur, state.infoShade, audioSignature(page.infoAudio)]) }));
+  entries.push(...PolaroidStudio.exportEntries().map(entry => {
+    const audio = state.audioTracks.polaroid;
+    return audio ? { ...entry, video: true, signature: JSON.stringify([entry.signature, audioSignature(audio)]) } : entry;
+  }));
+  entries.push({ key: "closing", format: "closing", label: "Encerramento", video: !!state.audioTracks.closing, signature: JSON.stringify([
+    exportIdentity(state.closingImage), state.closingBlur, state.closingShade, feedTitle.color, state.logoSettings.closing, audioSignature(state.audioTracks.closing)]) });
   return entries;
 }
 function initExportReview() {
   if (typeof ExportReview === "undefined") return;
   ExportReview.init({ entries: exportReviewEntries, format: () => state.format, status: setStatus,
+    saveDraft: () => window.StoryForgeWorkspace?.requestSave(),
     loading: () => activeMediaLoads.size > 0 || state.randomPhotoLoading || state.circle.maskBusy,
     flush: () => { saveLogoSettingsForCurrentFormat(); updateFeedText(); updateInformativeText(); },
     check: checkReviewedArtwork, thumbnail: reviewThumbnail, export: exportReviewedArtwork, download: downloadBlob });
@@ -3423,11 +3561,13 @@ async function exportReviewedArtwork(entries, progress) {
   try {
     for (const [index, entry] of entries.entries()) {
       progress(`Preparando ${index + 1} de ${entries.length} · ${entry.label}`);
-      batchExportName = entry.format === "informative" ? `informativo-${entry.index + 1}` : entry.format === "polaroid" ? `polaroid-${entry.index + 1}` : entry.format === "closing" ? "encerramento" : entry.format === "feed" ? "feed" : "stories";
+      batchExportName = entry.format === "informative" ? `informativo-${entry.index + 1}` : entry.format === "polaroid" ? `polaroid-${entry.index + 1}` : entry.format === "closing" ? "encerramento" : "feed";
       const countBefore = batchExportFiles.length;
       if (entry.format === "polaroid") {
         applyFormat("polaroid", { keepPanel: true });
-        batchExportFiles.push({ name: `${batchExportName}.png`, blob: await PolaroidStudio.exportPage(entry.key) });
+        const art = await PolaroidStudio.exportPage(entry.key);
+        if (currentAudio()) await exportStoryVideo(art);
+        else batchExportFiles.push({ name: `${batchExportName}.png`, blob: art });
       } else {
         if (entry.format === "informative") selectInformativePage(entry.index);
         else applyFormat(entry.format, { keepPanel: true });
@@ -3450,11 +3590,16 @@ async function exportReviewedArtwork(entries, progress) {
 }
 
 async function exportPrimary() {
-  if (typeof ExportReview !== "undefined") { ExportReview.open(); return; }
+  if (typeof ExportReview !== "undefined" && ExportReview.isBatchFormat(state.format)) { await ExportReview.open(); return; }
   await exportSingleArtwork();
 }
 
 async function exportSingleArtwork() {
+  if (currentAudio()) {
+    const art = state.format === "polaroid" ? await PolaroidStudio.exportPage(PolaroidStudio.exportEntries()[PolaroidStudio.session().active]?.key) : null;
+    await exportStoryVideo(art);
+    return;
+  }
   if (state.format === "polaroid") { await PolaroidStudio.exportActive(); return; }
   if (hasArtworkVideo() || hasInformativeVideo()) { await exportStoryVideo(); return; }
   if (["feed", "informative", "closing", "stories", "reels"].includes(state.format)) {
@@ -3466,7 +3611,7 @@ async function exportSingleArtwork() {
 }
 
 async function exportCurrentPng() {
-  if (typeof ExportReview !== "undefined") { ExportReview.open(); return; }
+  if (typeof ExportReview !== "undefined" && ExportReview.isBatchFormat(state.format)) { await ExportReview.open(); return; }
   if (state.format === "polaroid") { await PolaroidStudio.exportActive(); return; }
   if (["feed", "informative", "closing", "stories", "reels"].includes(state.format)) {
     await exportFeedPng();
@@ -3476,36 +3621,44 @@ async function exportCurrentPng() {
   await exportStoryPng();
 }
 
-async function exportStoryVideo() {
+async function exportStoryVideo(stillImage) {
   if (state.exportingVideo) return;
-  const informative = hasInformativeVideo();
-  const previewVideo = informative ? state.infoVideo : elements.video;
-  const videoUrl = informative ? state.infoImageUrl : state.videoUrl;
+  const soundtrack = currentAudio();
+  const informative = state.format === "informative";
+  const videoActive = hasTimelineVideo();
+  const previewVideo = videoActive ? getTimelineVideo() : null;
+  const videoUrl = videoActive ? getTimelineUrl() : null;
+  if (!videoUrl && !soundtrack) { setStatus("Selecione um vídeo primeiro"); return; }
   const timeline = getTimelineState();
-  if (!videoUrl) { setStatus("Selecione um vídeo primeiro"); return; }
-  const trim = EditorCore.videoTrim(previewVideo.duration, timeline.videoTrimStart, timeline.videoTrimEnd);
-  const previewWasPlaying = !previewVideo.paused;
+  const trim = videoActive ? EditorCore.videoTrim(previewVideo.duration, timeline.videoTrimStart, timeline.videoTrimEnd) : {};
+  const previewWasPlaying = previewVideo && !previewVideo.paused;
   state.exportingVideo = true;
-  previewVideo.pause();
+  previewVideo?.pause();
+  StudioAudio.pause();
   document.body.classList.add("is-video-exporting");
   elements.exportButton.disabled = true;
   elements.progress.value = 0;
   setStatus("Preparando vídeo…");
+  let still;
   try {
     await document.fonts.ready;
-    const { exportVideoFrames } = await import("./assets/vendor/video-export.js?v=20261028-collage");
-    const response = await fetch(videoUrl);
-    if (!response.ok) throw new Error("Não foi possível ler o vídeo selecionado. Selecione o arquivo novamente.");
+    const { exportVideoFrames, exportArtworkAudio } = await import("./assets/vendor/video-export.js?v=studio-audio");
+    if (stillImage) still = await createImageBitmap(stillImage);
+    const response = videoUrl ? await fetch(videoUrl) : null;
+    if (response && !response.ok) throw new Error("Não foi possível ler o vídeo selecionado. Selecione o arquivo novamente.");
     const spec = getCurrentFormatSpec();
     state.renderInformativePage = informative ? state.informativePages[state.activeInformativePage] : null;
-    const blob = await exportVideoFrames({
-      blob: await response.blob(), width: spec.width, height: spec.height,
-      start: trim.start, end: trim.end,
+    const encode = soundtrack ? exportArtworkAudio : exportVideoFrames;
+    const blob = await encode({
+      blob: response && await response.blob(), soundtrack, width: still?.width || spec.width, height: still?.height || spec.height,
+      ...trim,
       render(source) {
         state.renderVideo = source;
+        if (still) return still;
         if (state.format === "stories") drawStoriesFrame(renderContext);
         else if (state.format === "reels") drawReelsFrame(renderContext);
         else if (informative) drawInformativeFrame(renderContext);
+        else if (state.format === "closing") drawClosingFrame(renderContext);
         else drawFeedFrame(renderContext);
         return elements.canvas;
       },
@@ -3524,6 +3677,7 @@ async function exportStoryVideo() {
     setStatus(message); beginMediaLoading()(false, message);
     if (batchExportFiles) throw error;
   } finally {
+    still?.close();
     state.renderVideo = null;
     state.renderInformativePage = null;
     state.exportingVideo = false;
@@ -3564,7 +3718,8 @@ async function exportFeedPng() {
   setStatus("Preparando PNG do feed");
 
   try {
-    await ensureCircleForeground();
+    await document.fonts.ready;
+    if (state.format !== "reels" && state.circle.image && state.circle.behind) await ensureCircleForeground();
     updateFeedText();
     updateInformativeText();
     if (state.format === "stories") {
@@ -3776,12 +3931,12 @@ function drawFeedCopy(ctx, titleOnly = false) {
     drawTrackedTextWithFont(ctx, normalizeLine(elements.feedKickerInput.value || "CHAPEU"), FEED.width / 2, kickerPosition, kicker.tracking, `400 ${kicker.fontSize}px Gotham, Montserrat, "Segoe UI", Arial, sans-serif`);
   }
 
-  const highlightColor = HIGHLIGHT_COLORS[state.titleHighlightColor] || HIGHLIGHT_COLORS.pink;
+  const highlightColor = state.format === "reels" ? "pink" : state.titleHighlightColor;
 
   titleLayouts.forEach((spec) => {
     if (typeof InlineTextEditor !== 'undefined' && InlineTextEditor.omit(ctx, 'title')) return;
-    if (state.titleHighlightColor !== "none") {
-      ctx.fillStyle = highlightColor;
+    if (highlightColor !== "none") {
+      ctx.fillStyle = HIGHLIGHT_COLORS[highlightColor] || HIGHLIGHT_COLORS.pink;
       spec.highlightRects.forEach(rect => ctx.fillRect(rect.x, rect.y, rect.width, rect.height));
     }
 
@@ -4316,16 +4471,18 @@ function seekVideo(video, time) {
   });
 }
 
-function waitForVideo(video) {
+function waitForVideo(video, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
+    let timer;
     const cleanup = () => {
+      clearTimeout(timer);
       video.removeEventListener("loadedmetadata", onReady);
       video.removeEventListener("canplay", onReady);
       video.removeEventListener("error", onError);
     };
 
     const onReady = () => {
-      if (video.readyState >= 2 && video.videoWidth) {
+      if (video.readyState >= 1 && (video.videoWidth || video.duration)) {
         cleanup();
         resolve();
       }
@@ -4335,6 +4492,15 @@ function waitForVideo(video) {
       cleanup();
       reject(new Error("Video could not load"));
     };
+
+    timer = setTimeout(() => {
+      cleanup();
+      if (video.readyState >= 1 && (video.videoWidth || video.duration)) {
+        resolve();
+      } else {
+        reject(new Error("Tempo limite ao carregar vídeo"));
+      }
+    }, timeoutMs);
 
     video.addEventListener("loadedmetadata", onReady);
     video.addEventListener("canplay", onReady);
@@ -4404,7 +4570,7 @@ function makeFeedExportName() {
     .replace(/[^a-z0-9]+/gi, "-")
     .replace(/^-|-$/g, "")
     .toLowerCase();
-  return `${base || "feed"}-lpz-zero-${state.format === "stories" ? "stories" : state.format === "closing" ? "encerramento" : state.format === "informative" ? `informativo-${state.activeInformativePage + 1}` : "feed"}.png`;
+  return `${base || "feed"}-lpz-zero-${["stories", "reels"].includes(state.format) ? state.format : state.format === "closing" ? "encerramento" : state.format === "informative" ? `informativo-${state.activeInformativePage + 1}` : "feed"}.png`;
 }
 
 function makeExportBaseName() {
@@ -4766,11 +4932,12 @@ function drawInformativeCopy(ctx) {
 function syncDockAffordances() {
   const button = document.getElementById("dockImage");
   document.querySelectorAll(".dock-format-unit").forEach(unit => {
+    const isReels = unit.dataset.formatUnit === "reels";
     const open = state.dockAttachmentFormat === unit.dataset.formatUnit;
     const slot = unit.querySelector(".dock-media-slot");
     unit.classList.toggle("has-media-attachment", open);
     if (slot) {
-      if (open && button.parentElement !== slot) slot.append(button);
+      if (open && !isReels && button.parentElement !== slot) slot.append(button);
       slot.inert = !open;
       slot.setAttribute("aria-hidden", String(!open));
       unit.querySelector(".format-option").setAttribute("aria-expanded", String(open));
@@ -5003,6 +5170,8 @@ function drawStoriesFrame(ctx) {
 }
 
 const reelsLayerCache = new Map();
+let reelsTitleLayoutCache = null;
+function invalidateReelsTitleCache() { reelsTitleLayoutCache = null; }
 function reelsCachedLayer(name, key, paint) {
   const previous = reelsLayerCache.get(name);
   if (previous?.key === key) return previous.canvas;
@@ -5013,10 +5182,8 @@ function reelsCachedLayer(name, key, paint) {
   return canvas;
 }
 function drawReelsFrame(ctx) {
-  state.titleHighlights = [{ start: 0, end: elements.titleInput.value.length }];
-  state.titleHighlightColor = "pink";
   const video = state.renderVideo || (elements.video.readyState >= 2 ? elements.video : null);
-  const image = state.feedImage;
+  const image = reelsPhoto();
   ctx.reset();
   ctx.fillStyle = "#07070a";
   ctx.fillRect(0, 0, REELS.width, REELS.height);
@@ -5030,7 +5197,7 @@ function drawReelsFrame(ctx) {
 
   if (image) {
     drawImageCoverTransformed(ctx, image, REELS.image.x, REELS.image.y, REELS.image.width, REELS.image.height, state.reelImage.zoom, state.reelImage.panX / 100 * REELS.image.width, state.reelImage.panY / 100 * REELS.image.height);
-    const blurKey = `${state.feedImageUrl}:${state.reelImage.zoom}:${state.reelImage.panX}:${state.reelImage.panY}:${state.maskBlur}`;
+    const blurKey = `${state.reelPhoto?.url || state.feedImageUrl}:${state.reelImage.zoom}:${state.reelImage.panX}:${state.reelImage.panY}:${state.maskBlur}`;
     const blurLayer = reelsCachedLayer("blur", blurKey, blurLayer => {
     blurLayer.width = REELS.width; blurLayer.height = REELS.height;
     const blur = blurLayer.getContext("2d");
@@ -5044,19 +5211,21 @@ function drawReelsFrame(ctx) {
     ctx.drawImage(blurLayer, 0, 0);
   }
 
-  if (image && state.circle.mask && state.circle.maskSource === image) {
-    const subject = reelsCachedLayer("subject", state.circle.mask, subject => {
+  if (image && state.reelSubjectEnabled && state.reelMask?.source === image) {
+    const { mask, top } = state.reelMask;
+    const subject = reelsCachedLayer("subject", mask, subject => {
     subject.width = image.naturalWidth; subject.height = image.naturalHeight;
     const painter = subject.getContext("2d");
     painter.drawImage(image, 0, 0);
     painter.globalCompositeOperation = "destination-in";
-    painter.drawImage(state.circle.mask, 0, 0, subject.width, subject.height);
+    painter.drawImage(mask, 0, 0, subject.width, subject.height);
     });
     const geometry = EditorCore.imageGeometry(subject.width, subject.height, REELS.image.width, REELS.image.height, state.reelImage.zoom, state.reelImage.panX / 100 * REELS.image.width, state.reelImage.panY / 100 * REELS.image.height);
     ctx.save();
     // Only reveal the overflow above the photo; the lower photo keeps its effects.
     ctx.beginPath(); ctx.rect(0, 0, REELS.width, REELS.image.y); ctx.clip();
-    ctx.drawImage(subject, REELS.image.x + geometry.x, REELS.image.y + geometry.y, geometry.width, geometry.height);
+    const rise = Math.max(0, geometry.y + geometry.height * top + 110);
+    ctx.drawImage(subject, REELS.image.x + geometry.x, REELS.image.y + geometry.y - rise, geometry.width, geometry.height);
     ctx.restore();
   }
   const transition = ctx.createLinearGradient(0, REELS.image.y + REELS.image.height * .55, 0, REELS.height);
@@ -5084,7 +5253,11 @@ function drawReelsFrame(ctx) {
     ctx.drawImage(textureLayer, 0, 0); ctx.restore();
   }
   ctx.save();
-  const rows = getFeedTitleLayouts();
+  const titleCacheKey = `${elements.titleInput.value}:${state.titleFontSize}:${state.format}`;
+  if (!reelsTitleLayoutCache || reelsTitleLayoutCache.key !== titleCacheKey) {
+    reelsTitleLayoutCache = { key: titleCacheKey, rows: getFeedTitleLayouts() };
+  }
+  const rows = reelsTitleLayoutCache.rows;
   const center = rows.length ? (rows[0].baselineY + rows[rows.length - 1].baselineY) / 2 - rows[0].fontSize * .35 : FEED.title.top;
   ctx.translate(0, REELS.image.y - 20 - center);
   drawFeedCopy(ctx, true);
@@ -5226,59 +5399,64 @@ function drawCircleInset(ctx, local = false) {
 
 let foregroundWorker = null, foregroundSequence = 0;
 const foregroundJobs = new Map();
-function analyzeForeground(blob) {
+function analyzeForeground(blob, timeoutMs = 7000) {
   if (!foregroundWorker) {
-    foregroundWorker = new Worker("/assets/vendor/foreground-worker.js", { type: "module" });
-    foregroundWorker.onmessage = ({ data }) => {
-      const job = foregroundJobs.get(data.id);
-      if (!job || data.progress) return;
-      foregroundJobs.delete(data.id);
-      if (data.error) job.reject(new Error(data.error)); else job.resolve(data.mask);
-    };
-    foregroundWorker.onerror = () => {
-      foregroundJobs.forEach(job => job.reject(new Error("Falha no analisador da imagem")));
-      foregroundJobs.clear(); foregroundWorker.terminate(); foregroundWorker = null;
-    };
+    try {
+      foregroundWorker = new Worker("/assets/vendor/foreground-worker.js", { type: "module" });
+      foregroundWorker.onmessage = ({ data }) => {
+        const job = foregroundJobs.get(data.id);
+        if (!job || data.progress) return;
+        clearTimeout(job.timer);
+        foregroundJobs.delete(data.id);
+        if (data.error) job.reject(new Error(data.error)); else job.resolve(data.mask);
+      };
+      foregroundWorker.onerror = () => {
+        foregroundJobs.forEach(job => { clearTimeout(job.timer); job.reject(new Error("Falha no analisador da imagem")); });
+        foregroundJobs.clear(); foregroundWorker?.terminate(); foregroundWorker = null;
+      };
+    } catch {
+      return Promise.reject(new Error("Worker não suportado"));
+    }
   }
   return new Promise((resolve, reject) => {
-    const id = ++foregroundSequence; foregroundJobs.set(id, { resolve, reject });
+    const id = ++foregroundSequence;
+    const timer = setTimeout(() => {
+      foregroundJobs.delete(id);
+      reject(new Error("Tempo limite no recorte"));
+    }, timeoutMs);
+    foregroundJobs.set(id, { resolve, reject, timer });
     foregroundWorker.postMessage({ id, blob });
   });
 }
 
 async function ensureCircleForeground() {
   const c = state.circle, source = state.feedImage;
-  if (!source || (state.format !== "reels" && (!c.image || !c.behind || state.mediaKind !== "image" || !["feed", "stories"].includes(state.format)))) return;
+  // The Feed circle clips against its own background photo.
+  if (!source || !c.image || !c.behind || state.mediaKind !== "image" || !state.format !== "feed") return;
   if (c.maskSource === source && c.mask) return;
   if (c.maskBusy) {
     await c.maskTask;
-    if (c.maskSource === state.feedImage && c.mask) return;
-    return ensureCircleForeground();
+    if (source === state.feedImage && c.requestedSource !== source) return ensureCircleForeground();
+    return;
   }
   const token = ++c.maskToken;
+  c.requestedSource = source;
   c.maskBusy = true;
   const finish = beginMediaLoading("Recortando objeto principal…");
-  document.getElementById("circleBehind").setAttribute("aria-busy", "true");
-  const input = document.createElement("canvas"), scale = Math.min(1, 1280 / Math.max(source.naturalWidth, source.naturalHeight));
-  input.width = Math.round(source.naturalWidth * scale); input.height = Math.round(source.naturalHeight * scale);
-  input.getContext("2d").drawImage(source, 0, 0, input.width, input.height);
+  document.getElementById("circleBehind")?.setAttribute("aria-busy", "true");
   c.maskTask = (async () => {
     try {
-      // Raw pixels avoid OffscreenCanvas dependencies in Safari's worker environment.
-      const pixels = input.getContext("2d").getImageData(0, 0, input.width, input.height);
-      const blob = new Blob([pixels.data], { type: `image/x-rgba8;width=${input.width};height=${input.height}` });
-      const result = await analyzeForeground(blob);
-      const mask = document.createElement("canvas"); mask.width = input.width; mask.height = input.height;
-      mask.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(await result.arrayBuffer()), mask.width, mask.height), 0, 0);
-      if (token === c.maskToken && source === state.feedImage) { c.mask = mask; c.maskSource = source; c.tileKey = null; syncCircleInset(); updateReelsPreview(); }
+      const { mask } = await createSubjectMask(source, 1280);
+      if (token === c.maskToken && source === state.feedImage) {
+        c.mask = mask; c.maskSource = source; c.tileKey = null; syncCircleInset();
+      }
       finish(true, "Recorte pronto");
     } catch (error) {
       console.warn("Recorte automático:", error.message);
       finish(false, "Não foi possível recortar. Toque no ícone de camadas para tentar novamente.");
     } finally {
       c.maskBusy = false; c.maskTask = null;
-      document.getElementById("circleBehind").setAttribute("aria-busy", "false");
-      if ((state.format === "reels" || (c.image && c.behind)) && source !== state.feedImage) ensureCircleForeground();
+      document.getElementById("circleBehind")?.setAttribute("aria-busy", "false");
     }
   })();
   return c.maskTask;
@@ -5319,7 +5497,7 @@ function bindCircleInset() {
       const image = await loadImage(url);
       if (token !== c.token) { URL.revokeObjectURL(url); finish(true); return; }
       if (c.url) URL.revokeObjectURL(c.url);
-      Object.assign(c, { image, url, zoom: 1, panX: 0, panY: 0, framing: false });
+      Object.assign(c, { image, url, behind: true, zoom: 1, panX: 0, panY: 0, framing: false });
       syncCircleInset(); open(); finish(true); ensureCircleForeground();
     } catch { URL.revokeObjectURL(url); finish(false, "Não foi possível abrir essa imagem"); }
   });
@@ -5405,6 +5583,7 @@ async function applyTitleHighlight(start, end) {
     input.setSelectionRange(start, end);
     return;
   }
+  const draftKey = titleDraftKey();
   const beforeHighlight = { ranges: state.titleHighlights, color: state.titleHighlightColor, text };
   state.titleHighlights = next;
   if (state.titleHighlightColor === "none") state.titleHighlightColor = "pink";
@@ -5415,7 +5594,13 @@ async function applyTitleHighlight(start, end) {
   });
   updateFeedText();
   EditorHistory.record(beforeHighlight, { ranges: next, color: state.titleHighlightColor, text }, snapshot => {
-    state.titleHighlights = EditorCore.remapRanges(snapshot.text, elements.titleInput.value, snapshot.ranges); state.titleHighlightColor = snapshot.color; updateFeedText();
+    const active = draftKey === titleDraftKey();
+    const draft = active ? readTitleDraft() : titleDrafts[draftKey];
+    const ranges = EditorCore.remapRanges(snapshot.text, draft.text, snapshot.ranges);
+    const highlights = draftKey === "feed" && EditorCore.isFullyHighlighted(draft.text, ranges) ? [] : ranges;
+    const restored = { ...draft, highlights, color: snapshot.color };
+    if (active) { writeTitleDraft(restored); updateFeedText(); }
+    else titleDrafts[draftKey] = restored;
   }, "Alterar tarja");
   setStatus("Tarja atualizada no trecho selecionado");
 }
@@ -5480,53 +5665,98 @@ function bindEditorShortcuts() {
 
 function reviewThumbnail(entry) {
   if (entry.format === 'polaroid') return PolaroidStudio.thumbnail(entry.key);
-  const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = ['stories', 'story', 'reels'].includes(entry.format) ? 1920 : 1350;
+  const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1350;
   const original = { format: state.format, page: state.activeInformativePage, cache: state.renderInformativeLayers };
   try {
     state.format = entry.format;
     const ctx = canvas.getContext('2d');
     if (entry.format === 'informative') { state.activeInformativePage = entry.index; state.renderInformativeLayers = null; drawInformativeFrame(ctx); }
-    else if (entry.format === 'reels') drawReelsFrame(ctx);
     else if (entry.format === 'closing') drawClosingFrame(ctx);
-    else if (entry.format === 'feed') drawFeedFrame(ctx);
-    else { updateStoriesPreview(); ctx.drawImage(document.getElementById('storiesPreview'), 0, 0); }
+    else drawFeedFrame(ctx);
     return canvas;
   } finally { state.format = original.format; state.activeInformativePage = original.page; state.renderInformativeLayers = original.cache; }
 }
+let defaultProjectCovers = {};
+function projectArtCandidates(includeVertical = false) {
+  const vertical = ['stories', 'reels'];
+  const standalone = vertical.includes(state.format);
+  let polaroidIndex = 0;
+  const entries = standalone && !includeVertical ? [] : exportReviewEntries()
+    .map(entry => {
+      const index = entry.format === 'polaroid' ? polaroidIndex++ : entry.index ?? 0;
+      return { ...entry, index, pageKey: entry.key, key: entry.format + '-' + index };
+    }).filter(entry => entry.ready !== false);
+  for (const format of includeVertical ? vertical : standalone ? [state.format] : []) {
+    entries.push({ key: format + '-0', index: 0, format, label: format === 'stories' ? 'Stories' : 'Reels' });
+  }
+  return entries;
+}
+function projectArtPreview(entry) {
+  try {
+    let source;
+    if (entry.format === 'stories' || entry.format === 'reels') {
+      source = document.createElement('canvas');
+      source.width = 1080;
+      source.height = 1920;
+      (entry.format === 'reels' ? drawReelsFrame : drawStoriesFrame)(source.getContext('2d'));
+    } else source = reviewThumbnail({ ...entry, key: entry.pageKey });
+    const thumbnail = document.createElement('canvas');
+    thumbnail.width = 320;
+    thumbnail.height = Math.round(320 * source.height / source.width);
+    thumbnail.getContext('2d').drawImage(source, 0, 0, thumbnail.width, thumbnail.height);
+    return { source, cover: thumbnail.toDataURL('image/jpeg', .76) };
+  } catch { return { source: null, cover: null }; }
+}
 async function initStudioSession() {
   if (typeof StudioSession === 'undefined') return;
-  const keys = ['format','mediaKind','videoUrl','videoName','videoTrimStart','videoTrimEnd','feedImageUrl','feedImageName','feedImage','closingImage','closingBlur','closingShade','infoBackgroundBlur','infoShade','zoom','panX','panY','maskBlur','blurGradientOpacity','titleHighlights','titleHighlightColor','titleFontSize','subtitleFontSize','subtitleLetterSpacing','subtitleLineHeight','subtitleWordSpacing','subtitleScaleX','subtitleScaleY','subtitleTextAlign','subtitleTextTransform','subtitleRotation','subtitlePositionX','subtitlePositionY','subtitleMaxWidth','subtitleMarks','logoUrl','logoName','logoImage','logoWidth','logoX','logoY','logoOpacity','logoSettings','kickerMode','kickerLogoIndex'];
+  const keys = ['format','audioTracks','mediaKind','videoUrl','videoName','videoTrimStart','videoTrimEnd','feedImageUrl','feedImageName','feedImage','closingImage','closingBlur','closingShade','infoBackgroundBlur','infoShade','zoom','panX','panY','maskBlur','blurGradientOpacity','titleHighlights','titleHighlightColor','titleFontSize','subtitleFontSize','subtitleLetterSpacing','subtitleLineHeight','subtitleWordSpacing','subtitleScaleX','subtitleScaleY','subtitleTextAlign','subtitleTextTransform','subtitleRotation','subtitlePositionX','subtitlePositionY','subtitleMaxWidth','subtitleMarks','logoUrl','logoName','logoImage','logoWidth','logoX','logoY','logoOpacity','logoSettings','kickerMode','kickerLogoIndex'];
   const pick = (object, names) => Object.fromEntries(names.map(key => [key, object[key]]));
   await StudioSession.register('studio', {
+    template: true,
     busy: () => state.exportingVideo || activeMediaLoads.size > 0 || ExportReview.isRunning(),
     capture() {
       saveLogoSettingsForCurrentFormat();
-      return { state: pick(state, keys), title: elements.titleInput.value, kicker: elements.feedKickerInput.value, subtitle: getSubtitlePlainText(),
+      return { state: pick(state, keys), title: elements.titleInput.value, titleDrafts: { ...titleDrafts, [titleDraftKey()]: readTitleDraft() }, kicker: elements.feedKickerInput.value, subtitle: getSubtitlePlainText(),
+        reels: { photo: state.reelPhoto, subject: state.reelSubjectEnabled, framing: state.reelImage },
         circle: pick(state.circle, ['image','url','behind','x','y','size','zoom','panX','panY']),
         pages: state.informativePages.map(page => pick(page, informativePageKeys.filter(key => !['infoUploadToken','infoImageObjectUrl'].includes(key)))), activePage: state.activeInformativePage,
         polaroid: PolaroidStudio.session(), review: ExportReview.session(), tab: document.body.classList.contains('vinyl-active') ? 'vinyl' : document.body.classList.contains('collage-active') ? 'collage' : state.format };
     },
     async restore(saved) {
       Object.assign(state, saved.state); Object.assign(state.circle, saved.circle);
-      if (saved.state.format === "reels" && state.feedImage) {
+      state.audioTracks = saved.state.audioTracks || {};
+      state.circle.maskToken++;
+      state.circle.mask = state.circle.maskSource = state.circle.tileKey = null;
+      state.reelPhoto = saved.reels?.photo || null;
+      state.reelSubjectEnabled = !!saved.reels?.subject;
+      state.reelMask = state.reelMaskJob = null;
+      if (saved.reels?.framing) state.reelImage = saved.reels.framing;
+      else if (saved.state.format === "reels" && state.feedImage) {
         const geometry = EditorCore.imageGeometry(state.feedImage.naturalWidth, state.feedImage.naturalHeight, REELS.image.width, REELS.image.height);
         state.reelImage = { zoom: geometry.minZoom, panX: 0, panY: 0 };
       }
       state.informativePages = saved.pages.map(page => Object.assign(createInformativePage(), page)); state.activeInformativePage = Math.min(saved.activePage, state.informativePages.length - 1);
       elements.titleInput.value = saved.title; state.previousTitleText = saved.title; elements.feedKickerInput.value = saved.kicker; elements.feedSubtitleInput.textContent = saved.subtitle;
+      const legacyDraft = readTitleDraft();
+      titleDrafts.feed = saved.titleDrafts?.feed || legacyDraft;
+      titleDrafts.reels = saved.titleDrafts?.reels || (state.format === "reels" ? legacyDraft : titleDrafts.reels);
+      writeTitleDraft(titleDrafts[titleDraftKey()]);
       state.kickerImage = state.kickerImages[state.kickerLogoIndex || 0];
       if (state.feedImageUrl) elements.feedImage.src = state.feedImageUrl;
       if (state.logoUrl) elements.logoPreview.src = state.logoUrl;
-      if (state.videoUrl) {
+      if (state.videoUrl && elements.video.getAttribute('src') !== state.videoUrl) {
         await new Promise((resolve, reject) => { elements.video.addEventListener('loadeddata', resolve, { once: true }); elements.video.addEventListener('error', reject, { once: true }); elements.video.src = state.videoUrl; });
+      }
+      if (state.videoUrl) {
         state.videoDuration = elements.video.duration;
         state.videoTrimStart = saved.state.videoTrimStart; state.videoTrimEnd = saved.state.videoTrimEnd; elements.video.pause();
+      } else if (elements.video.hasAttribute('src')) {
+        elements.video.pause();
+        elements.video.removeAttribute('src');
+        elements.video.load();
+        state.videoDuration = 0;
       }
       const format = saved.state.format; selectInformativePage(state.activeInformativePage); PolaroidStudio.restoreSession(saved.polaroid); applyFormat(format, { keepPanel: true });
-      if (format === "reels") {
-        state.titleHighlights = [{ start: 0, end: elements.titleInput.value.length }];
-        state.titleHighlightColor = "pink";
-      }
       writeRangeRealValue(elements.titleFontSizeInput, state.titleFontSize, elements.titleFontSizeValue);
       syncLogoControls(); syncFeedEffectControls(); syncSubtitleFormatControls(); updateFeedText(); updateMediaTransform(); updateLogoTransform(); updateStoriesPreview(); updateClosingPreview(); updateStageScale(); StudioUI.sync();
       ExportReview.restoreSession(saved.review || []);
@@ -5595,3 +5825,12 @@ async function checkReviewedArtwork(entries) {
   }
   return ExportChecks.confirm(issues,actions);
 }
+
+
+
+
+
+
+
+
+

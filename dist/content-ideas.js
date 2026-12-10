@@ -80,7 +80,7 @@
       : `Cópia de ${stamp} · ${snapshot.syncStatus === "not-configured" ? "conexão aguardando autorização" : "sincronização indisponível"}.`;
     tabs.forEach(tab => { tab.setAttribute("aria-pressed", String(tab.dataset.ideasView === view)); });
   }
-  async function load(autoOpen = false) {
+  async function load() {
     if (loading) return;
     loading = true; status.textContent = "Carregando pautas…";
     try {
@@ -88,9 +88,6 @@
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.cards)) throw new Error(data.error || "Não foi possível carregar as pautas.");
       snapshot = data; lastLoad = Date.now(); render();
-      if (autoOpen && !sessionStorage.getItem("storyforge-ideas-opened")) {
-        dialog.showModal(); sessionStorage.setItem("storyforge-ideas-opened", "1");
-      }
     } catch {
       if (!snapshot) {
         try {
@@ -98,9 +95,6 @@
           const data = await response.json();
           if (!response.ok || !Array.isArray(data.cards) || !data.importedAt) throw new Error();
           snapshot = { ...data, mode: "snapshot", syncStatus: "unavailable" }; render();
-          if (autoOpen && !sessionStorage.getItem("storyforge-ideas-opened")) {
-            dialog.showModal(); sessionStorage.setItem("storyforge-ideas-opened", "1");
-          }
         } catch { status.textContent = "Não foi possível carregar as pautas. Tente recarregar."; }
       } else {
         snapshot = { ...snapshot, mode: "snapshot", syncStatus: "unavailable" }; render();
@@ -119,5 +113,7 @@
   document.addEventListener("visibilitychange", refresh);
   window.addEventListener("focus", refresh);
   setInterval(refresh, 5 * 60 * 1000);
-  void load(true);
+  // Keep the Trello suggestions available from the Pautas button without
+  // interrupting the editor when the site opens.
+  void load();
 })();

@@ -21,7 +21,7 @@ function setup(reduced = false, workbench = false, mobileFlow = false) {
       dataset: { boardMotionKey: key }, visible, rect: { x, y: 0, width, height: width * 1.25 },
       getClientRects() { return this.visible ? [this.rect] : []; },
       closest() { return mobileFlow ? {} : null; },
-      getBoundingClientRect() { return { ...this.rect }; },
+      getBoundingClientRect() { return { left: this.rect.x, top: this.rect.y, ...this.rect }; },
       animate(keyframes) { animations.push({ key, keyframes }); return { cancel() {} }; },
     };
     boards.push(element); return element;
@@ -54,6 +54,18 @@ test("reduced motion skips grid animations", () => {
   const item = board("one", true, 0, 400);
   motion.captureBoards(); item.rect.width = 200; motion.settleBoards(); flush();
   assert.equal(animations.length, 0);
+});
+
+test("an expanded image moves between the same centers in either direction", () => {
+  const { motion, board, animations } = setup();
+  const expanded = board("expanded", true, 200, 400);
+  const thumb = { left: 20, top: 80, width: 100, height: 125 };
+  motion.fromRect(expanded, thumb);
+  motion.toRect(expanded, thumb);
+  assert.equal(animations[0].keyframes[0].transform, "translate(-330px, -107.5px) scale(0.25)");
+  assert.equal(animations[0].keyframes[1].transform, "none");
+  assert.equal(animations[1].keyframes[0].transform, "none");
+  assert.equal(animations[1].keyframes[1].transform, animations[0].keyframes[0].transform);
 });
 
 test("mobile scroll restoration never animates a page through the previous grid coordinates", () => {

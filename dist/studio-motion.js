@@ -15,6 +15,22 @@ const StudioMotion = (() => {
     running.set(element, animation);
     const clean = () => { if (running.get(element) === animation) running.delete(element); };
     animation.onfinish = clean; animation.oncancel = clean;
+    return animation;
+  }
+  function moveBetween(element, other, anchor, entering) {
+    if (reduced.matches || !other?.width || !other.height) return;
+    const end = anchor.getBoundingClientRect();
+    if (!end.width || !end.height) return;
+    const x = other.left + (other.width - end.width) / 2 - end.left;
+    const y = other.top + (other.height - end.height) / 2 - end.top;
+    const scale = Math.min(other.width / end.width, other.height / end.height);
+    const midpoint = element.getBoundingClientRect();
+    const center = `${end.left - midpoint.left + end.width / 2}px ${end.top - midpoint.top + end.height / 2}px`;
+    const frames = [
+      { transformOrigin: center, transform: `translate(${x}px, ${y}px) scale(${scale})` },
+      { transformOrigin: center, transform: 'none' }
+    ];
+    return animate(element, entering ? frames : frames.reverse(), entering ? 350 : 200);
   }
   function captureBoards() {
     // Keep the first visual state until layout settles, even across nested renders.
@@ -38,7 +54,9 @@ const StudioMotion = (() => {
         const before = previousBoards.get(element.dataset.boardMotionKey), after = element.getBoundingClientRect();
         // Touch pages are a scroll flow; grid FLIP transforms would fight scroll restoration.
         if (workbench && element.closest(".mobile-board-flow")) {
-          animate(element, [{ opacity: .7 }, { opacity: 1 }], 180);
+          if (!before || before.y !== after.y || before.width !== after.width) {
+            animate(element, [{ opacity: .82 }, { opacity: 1 }], 150);
+          }
           return;
         }
         if (!before) {
@@ -56,19 +74,26 @@ const StudioMotion = (() => {
   function formatChanged() {
     const format = document.querySelector(".experience-shell").dataset.format;
     const target = document.getElementById(format === "informative" ? "informativeArtboards" : format === "polaroid" ? "polaroidArtboards" : "stageFrame");
-    if (document.body.classList.contains("studio-workbench")) { animate(target, [{ opacity: .7 }, { opacity: 1 }], 220); return; }
+    if (document.body.classList.contains("studio-workbench")) {
+      animate(target, [{ opacity: .75, translate: "0 5px" }, { opacity: 1, translate: "0 0" }], 225);
+      return;
+    }
     animate(target, [{ opacity: .5, translate: "0 12px" }, { opacity: 1, translate: "0 0" }], 400);
   }
-  const surfaces = ["mediaPopover", "textEditPopover", "circlePopover", "effectsPopover"];
+  const surfaces = ["mediaPopover", "textEditPopover", "circlePopover", "effectsPopover"]
+    .map(id => document.getElementById(id)).filter(Boolean);
+  const dock = document.querySelector(".glass-dock");
   const visibility = new Map();
   function sync() {
     queued = false;
-    surfaces.forEach(id => {
-      const element = document.getElementById(id);
-      if (!element) return;
+    surfaces.forEach(element => {
+      const { id } = element;
       const visible = !element.hidden && (id !== "mediaPopover" || document.body.classList.contains("mobile-controls-open")) && getComputedStyle(element).display !== "none";
-      if (visible && !visibility.get(id) && document.body.classList.contains("studio-workbench")) animate(element, [{ opacity: .5, translate: id === "mediaPopover" ? "0 0" : "0 6px" }, { opacity: 1, translate: "0 0" }], 200);
-      else if (visible && !visibility.get(id)) animate(element, [{ opacity: 0, translate: "0 14px", scale: ".98" }, { opacity: 1, translate: "0 0", scale: "1" }], 340);
+      if (visible && !visibility.get(id)) {
+        if (document.body.classList.contains("studio-workbench")) {
+          if (!element.matches(".studio-panel, #mediaPopover")) animate(element, [{ opacity: .72, translate: "0 4px" }, { opacity: 1, translate: "0 0" }], 170);
+        } else animate(element, [{ opacity: .58, translate: "0 8px" }, { opacity: 1, translate: "0 0" }], 210);
+      }
       if (!visible) running.get(element)?.cancel();
       visibility.set(id, visible);
     });
@@ -82,10 +107,19 @@ const StudioMotion = (() => {
     }
   }
   function schedule() { if (!queued) { queued = true; requestAnimationFrame(sync); } }
-  new MutationObserver(schedule).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "open", "class", "aria-pressed"] });
-  const dock = document.querySelector(".glass-dock");
-  if (dock) new ResizeObserver(schedule).observe(dock);
+  const observer = new MutationObserver(schedule);
+  observer.observe(document.body, { attributeFilter: ["class"] });
+  for (const surface of surfaces) observer.observe(surface, { attributeFilter: ["hidden", "class"] });
+  if (dock) {
+    observer.observe(dock, { subtree: true, attributeFilter: ["hidden", "aria-pressed", "class"] });
+    new ResizeObserver(schedule).observe(dock);
+  }
   reduced.addEventListener("change", () => { if (reduced.matches) { running.forEach(animation => animation.cancel()); running.clear(); } schedule(); });
   schedule();
-  return { key, captureBoards, settleBoards, formatChanged };
+  return {
+    animate,
+    fromRect: (element, rect, anchor = element) => moveBetween(element, rect, anchor, true),
+    toRect: (element, rect, anchor = element) => moveBetween(element, rect, anchor, false),
+    key, captureBoards, settleBoards, formatChanged
+  };
 })();

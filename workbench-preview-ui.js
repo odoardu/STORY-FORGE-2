@@ -67,7 +67,7 @@ const StudioUI = (() => {
     const names = { polaroid: "Polaroid", feed: "Feed", stories: "Stories", informative: "Informativo", closing: "Encerramento" };
     const circleUpload = document.querySelector('#mediaPopover .circle-upload-action');
     if (circleUpload) {
-      const hideCircle = s.format === 'reels';
+      const hideCircle = s.format !== 'feed';
       if (circleUpload.hidden !== hideCircle) circleUpload.hidden = hideCircle;
       if (hideCircle) circleUpload.style.setProperty('display', 'none', 'important');
       else circleUpload.style.removeProperty('display');
@@ -88,7 +88,7 @@ const StudioUI = (() => {
     if (mediaPanel.getAttribute("aria-hidden") !== String(!mediaOpen)) mediaPanel.setAttribute("aria-hidden", String(!mediaOpen));
     if (!mediaOpen) mediaPanel.getAnimations().forEach(animation => animation.cancel());
     document.querySelectorAll('.glass-dock .format-option').forEach(button => {
-      if (["feed", "stories", "reels"].includes(button.dataset.format)) {
+      if (button.dataset.format) {
         button.setAttribute("aria-controls", "mediaPopover");
         button.setAttribute("aria-expanded", String(mediaOpen && button.dataset.format === s.format));
       }
@@ -154,7 +154,7 @@ const StudioUI = (() => {
     byId("popoverTitleHighlightGroup").append(byId("mobileTitleHighlight"));
     document.querySelectorAll(".media-upload-actions .studio-action, .closing-controls .studio-action, .circle-popover > .studio-action").forEach(action => {
       const caption = document.createElement("span"); caption.className = "action-caption";
-      const names = { circleBehind: "Camadas", circleFrameMode: "Enquadrar", circleZoomIn: "Ampliar", circleZoomOut: "Reduzir", circleRemove: "Remover", closingUseFeed: "Usar Feed", reelsCutoutBtn: "Recortar" };
+      const names = { circleBehind: "Camadas", circleFrameMode: "Enquadrar", circleZoomIn: "Ampliar", circleZoomOut: "Reduzir", circleRemove: "Remover", closingUseFeed: "Usar Feed", reelsCutoutBtn: "Assunto" };
       caption.textContent = names[action.id] || (action.matches(".video-upload") ? "Vídeo" : action.matches(".circle-upload-action") ? "Círculo" : action.matches(".reels-cutout-action") ? "Recortar" : "Imagem"); action.append(caption);
       action.dataset.tooltip = action.matches(".reels-cutout-action") ? "Recortar assunto" : action.matches(".circle-upload-action") ? "Foto circular" : caption.textContent;
     });
@@ -170,7 +170,7 @@ const StudioUI = (() => {
         const wasOpen = api.getState().format === format && document.body.classList.contains("mobile-controls-open");
         closeOtherPanels();
         api.format(format);
-        if (["feed", "stories", "reels"].includes(format) && !wasOpen) api.toggleMedia();
+        if (!wasOpen) api.toggleMedia();
         sync();
       }, true);
     });
@@ -189,7 +189,7 @@ const StudioUI = (() => {
       target?.focus({ preventScroll: true });
     });
     document.addEventListener("pointerdown", event => {
-      if (event.target.closest("#fullHighlightWarning, #imageResolutionWarning, .inline-text-editor, .inline-text-tools, .vinyl-edit, .vinyl-effects, .vinyl-media, .collage-panel, #collageGear, #managePhotos, .collage-media, .studio-panel, .glass-dock, .art-tools, .header-export, .mobile-navigation, .mobile-actionbar, .preview-audio-control, .circle-inset, .feed-title-layer, .feed-subtitle, .feed-kicker, .informative-title, .informative-body")) return;
+      if (event.target.closest("#fullHighlightWarning, #imageResolutionWarning, .inline-text-editor, .inline-text-tools, .vinyl-edit, .vinyl-effects, .vinyl-media, .collage-panel, #collageGear, #managePhotos, .collage-media, .studio-panel, .video-timeline, .glass-dock, .art-tools, .header-export, .mobile-navigation, .mobile-actionbar, .preview-audio-control, .circle-inset, .feed-title-layer, .feed-subtitle, .feed-kicker, .informative-title, .informative-body")) return;
       closeOtherPanels();
     });
     panelObserver = new ResizeObserver(sync); panels().forEach(panel => panelObserver.observe(panel));

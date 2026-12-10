@@ -7,7 +7,10 @@ const root = process.cwd();
 const output = resolve(root, 'dist');
 await rm(output, { recursive: true, force: true });
 await mkdir(join(output, 'catalog'), { recursive: true });
-for (const file of ['collage-test.html', 'collage-layout.js', 'collage-shell.js', 'collage-test.js', 'collage-workbench.css', 'favicon.ico', 'apple-touch-icon-152-20261028.png', 'apple-touch-icon-167-20261028.png', 'apple-touch-icon-180-20261028.png', 'atualizar-pwa.html', 'pwa-reset.js', 'apple-touch-icon-ed148eba-v2.png', 'apple-touch-icon.png', 'apple-touch-icon-precomposed.png', 'index.html', 'content-ideas.js', 'polaroid.js', 'studio-session.js', 'editor-history.js', 'export-checks.js', 'export-checks.css', 'export-review.js', 'export-review.css', 'editor-core.js', 'app.js', 'styles.css', 'studio-ui.css', 'studio-refinement.css', 'workbench-preview-ui.js', 'studio-motion.js', 'artwork-effects.js', 'pwa.js', 'manifest.webmanifest', 'service-worker.js']) {
+await copyFile(join(root, 'project-library.css'), join(output, 'project-library.css'));
+await copyFile(join(root, 'team-ui.js'), join(output, 'team-ui.js'));
+await copyFile(join(root, 'project-zip.js'), join(output, 'project-zip.js'));
+for (const file of ['project-library.js', 'collage-test.html', 'collage-layout.js', 'collage-shell.js', 'collage-test.js', 'collage-workbench.css', 'favicon.ico', 'apple-touch-icon-152-20261028.png', 'apple-touch-icon-167-20261028.png', 'apple-touch-icon-180-20261028.png', 'atualizar-pwa.html', 'pwa-reset.js', 'apple-touch-icon-ed148eba-v2.png', 'apple-touch-icon.png', 'apple-touch-icon-precomposed.png', 'index.html', 'content-ideas.js', 'polaroid.js', 'studio-session.js', 'editor-history.js', 'export-checks.js', 'export-checks.css', 'export-review.js', 'export-review.css', 'editor-core.js', 'app.js', 'studio-audio.js', 'styles.css', 'studio-ui.css', 'studio-refinement.css', 'workbench-preview-ui.js', 'studio-motion.js', 'artwork-effects.js', 'pwa.js', 'manifest.webmanifest', 'service-worker.js']) {
   await copyFile(join(root, file), join(output, file));
 }
 await cp(join(root, 'assets'), join(output, 'assets'), { recursive: true });

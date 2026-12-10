@@ -39,6 +39,14 @@ const ExportReview = (() => {
     document.body.append(dialog);
     list = dialog.querySelector("ul"); confirm = dialog.querySelector(".export-review-confirm");
     status = dialog.querySelector(".export-review-status"); cancel = dialog.querySelector(".export-review-close");
+    if (api.saveDraft) {
+      const draft = document.createElement("button");
+      draft.type = "button";
+      draft.textContent = "Salvar rascunho";
+      draft.className = "export-review-cancel";
+      draft.onclick = () => { if (!running) api.saveDraft(); };
+      dialog.querySelector("footer").insertBefore(draft, confirm);
+    }
     for (const button of [cancel, dialog.querySelector(".export-review-cancel")]) button.onclick = () => { if (!running) dialog.close(); };
     dialog.addEventListener("cancel", event => { if (running) event.preventDefault(); });
     confirm.onclick = run;
@@ -66,7 +74,7 @@ const ExportReview = (() => {
     list.replaceChildren();
     for (const entry of pending) {
       const row = document.createElement("li"), name = document.createElement("span"), type = document.createElement("small");
-      name.textContent = entry.label; type.textContent = entry.video ? "MP4 · com áudio da origem" : "PNG";
+      name.textContent = entry.label; type.textContent = entry.video ? "MP4" : "PNG";
       row.append(name, type); list.append(row);
       const thumb = document.createElement('canvas'); thumb.className = 'export-review-thumb'; thumb.width = 96; thumb.height = 120; thumb.setAttribute('aria-label', `Prévia de ${entry.label}`); thumb.setAttribute('role', 'img');
       row.prepend(thumb);
