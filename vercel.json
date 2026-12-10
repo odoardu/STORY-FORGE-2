@@ -10,10 +10,16 @@
     "api/content-ideas.js": {
       "maxDuration": 15
     },
-    "api/team/[...route].js": {
+    "api/team.js": {
       "maxDuration": 30
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/team/:path*",
+      "destination": "/api/team?__team_route=:path*"
+    }
+  ],
   "headers": [
     {
       "source": "/service-worker.js",

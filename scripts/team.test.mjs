@@ -6,6 +6,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createTeamHandler, resetProfilePassword } from '../lib/team.mjs';
+import { normalizeTeamUrl } from '../api/team.js';
 
 test('team posts are private, identities are verified, and revisions and mentions survive two sessions', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'storyforge-team-'));
@@ -206,4 +207,14 @@ test('vercel deployments enforce trusted host, setupKey, and return 503 when rem
     req.end(payload);
   });
   assert.equal(badOrigin.status, 403);
+});
+
+test('normalizeTeamUrl reconstructs multi-segment rewritten Vercel team paths and query params', () => {
+  assert.equal(normalizeTeamUrl('/api/team?__team_route=profiles'), '/api/team/profiles');
+  assert.equal(normalizeTeamUrl('/api/team?__team_route=profile%2F459624b0-4a60'), '/api/team/profile/459624b0-4a60');
+  assert.equal(
+    normalizeTeamUrl('/api/team?__team_route=projects%2Fp1%2Fb1%2Fimage&checksum=abc123'),
+    '/api/team/projects/p1/b1/image?checksum=abc123'
+  );
+  assert.equal(normalizeTeamUrl('/api/team/profiles'), '/api/team/profiles');
 });
