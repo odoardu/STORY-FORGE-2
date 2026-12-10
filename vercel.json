@@ -9,6 +9,9 @@
     },
     "api/content-ideas.js": {
       "maxDuration": 15
+    },
+    "api/team/[...route].js": {
+      "maxDuration": 30
     }
   },
   "headers": [

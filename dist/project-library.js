@@ -247,6 +247,11 @@
     finally { working = false; if (control) control.disabled = false; }
   }
   trigger.addEventListener('click', async event => {
+    if (team && !team.current()) {
+      if (dialog.open) dialog.close();
+      void team.start();
+      return;
+    }
     if (dialog.open || working) return;
     if (event.isTrusted && active && !document.body.matches('.collage-active,.vinyl-active')) {
       try { if (!await withWorkspaceLock(captureCurrent, trigger)) return; }

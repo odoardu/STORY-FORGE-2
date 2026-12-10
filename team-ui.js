@@ -97,17 +97,23 @@ const StoryForgeTeam = (() => {
       });
     } catch { throw Error('Sem conexão com a equipe. Tente novamente quando o servidor estiver disponível.'); }
     if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw Object.assign(Error('O serviço da equipe está indisponível neste endereço. Os projetos locais continuam na biblioteca.'), {
-        staticSite: response.ok || response.status === 404
-      });
+      throw Error('O serviço da equipe está indisponível neste endereço.');
     }
     const value = await response.json();
     if (!response.ok) throw Object.assign(Error(value.error || 'Serviço indisponível.'), { status: response.status });
     return value;
   }
+  function syncAuthState() {
+    const authenticated = Boolean(directory?.current);
+    document.documentElement.dataset.teamAuth = authenticated ? 'authenticated' : 'locked';
+    const shell = document.querySelector('.experience-shell');
+    if (shell) shell.inert = !authenticated;
+  }
+  syncAuthState();
   const loadProfiles = async () => {
     const before = directory?.current?.id;
     directory = await api('profiles');
+    syncAuthState();
     if (directory.current?.id !== before) document.dispatchEvent(new Event('team:profile'));
     return directory;
   };
@@ -123,9 +129,21 @@ const StoryForgeTeam = (() => {
     title.focus({ preventScroll: true });
     return version;
   }
-  panel.querySelector('.library-close').addEventListener('click', () => panel.close());
-  panel.addEventListener('cancel', event => { if (atEntrance) event.preventDefault(); });
-  panel.addEventListener('close', () => { version++; content.replaceChildren(); status.textContent = ''; });
+  panel.querySelector('.library-close').addEventListener('click', () => {
+    if (atEntrance || !directory?.current) return;
+    panel.close();
+  });
+  panel.addEventListener('cancel', event => {
+    if (atEntrance || !directory?.current) event.preventDefault();
+  });
+  panel.addEventListener('close', () => {
+    version++;
+    content.replaceChildren();
+    status.textContent = '';
+    if (!directory?.current) {
+      queueMicrotask(() => { if (!directory?.current) void start(); });
+    }
+  });
   function avatar(profile) {
     const tile = el('span', '', 'team-avatar');
     tile.setAttribute('aria-hidden', 'true');
@@ -158,11 +176,14 @@ const StoryForgeTeam = (() => {
   async function start() {
     atEntrance = true;
     panel.classList.add('team-entrance');
+    syncAuthState();
     const finish = () => {
+      if (!directory?.current) return;
       atEntrance = false;
       panel.classList.remove('team-entrance');
+      syncAuthState();
       panel.close();
-      if (directory?.current) document.getElementById('projectLibraryOpen')?.click();
+      document.getElementById('projectLibraryOpen')?.click();
     };
     await profiles(finish);
   }
@@ -182,12 +203,11 @@ const StoryForgeTeam = (() => {
     panel.classList.add('team-profile-screen');
     status.textContent = 'Carregando perfis…';
     try { await loadProfiles(); } catch (error) {
+      syncAuthState();
       if (view === version) {
-        if (atEntrance && error.staticSite) { after(); return; }
         status.textContent = error.message;
         const actions = el('div', '', 'team-actions');
         actions.append(button('Tentar novamente', () => void profiles(after)));
-        if (atEntrance) actions.append(button('Abrir editor local', after));
         content.append(actions);
       }
       return;
@@ -270,7 +290,9 @@ const StoryForgeTeam = (() => {
     submit(form, async () => {
       await api('profile/remove', { password: password.value, successor: successor?.value });
       password.value = '';
-      await profiles(after);
+      directory = null;
+      syncAuthState();
+      await start();
       status.textContent = 'Perfil removido.';
     });
     content.append(form);
@@ -326,7 +348,12 @@ const StoryForgeTeam = (() => {
       const account = el('details', '', 'team-account');
       account.append(
         el('summary', 'Conta'),
-        button('Sair', event => void run(async () => { await api('logout', {}); await profiles(after); }, event.currentTarget))
+        button('Sair', event => void run(async () => {
+          await api('logout', {});
+          directory = null;
+          syncAuthState();
+          await start();
+        }, event.currentTarget))
       );
       if (profile.admin) account.append(button('Gerar convite', event => void run(async () => {
         const { code } = await api('invites', {});

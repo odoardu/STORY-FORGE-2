@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createTeamHandler, resetProfilePassword } from '../lib/team.mjs';
@@ -137,4 +137,73 @@ test('team posts are private, identities are verified, and revisions and mention
   assert.equal((await request('projects', undefined, newLogin.cookie)).body.projects.length, 0);
   assert.equal((await request(item, undefined, newLogin.cookie)).status, 404);
   assert.equal((await request('projects/group-a/version', version, newLogin.cookie)).status, 404);
+});
+
+test('vercel deployments enforce trusted host, setupKey, and return 503 when remote database is unconfigured', async t => {
+  const saved = {
+    VERCEL: process.env.VERCEL,
+    VERCEL_PROJECT_PRODUCTION_URL: process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    TURSO_DATABASE_URL: process.env.TURSO_DATABASE_URL
+  };
+  process.env.VERCEL = '1';
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = 'story-forge-2.vercel.app';
+  delete process.env.TURSO_DATABASE_URL;
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  const unconfigured = createTeamHandler({ setupKey: 'vercel-secret' });
+  const srv1 = createServer(unconfigured);
+  await new Promise(resolve => srv1.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(r => srv1.close(r)); unconfigured.close(); });
+
+  const rawGet = (port, path, headers = {}) => new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', headers }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  const port1 = srv1.address().port;
+  const res503 = await rawGet(port1, '/api/team/profiles', { Host: 'story-forge-2.vercel.app' });
+  assert.equal(res503.status, 503);
+  const resBadHost = await rawGet(port1, '/api/team/profiles', { Host: 'evil.example' });
+  assert.equal(resBadHost.status, 403);
+
+  const dir = await mkdtemp(join(tmpdir(), 'storyforge-vercel-'));
+  const handler = createTeamHandler({ path: join(dir, 'team.sqlite'), setupKey: 'vercel-secret' });
+  const srv2 = createServer(handler);
+  await new Promise(resolve => srv2.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(r => srv2.close(r));
+    handler.close();
+    await rm(dir, { recursive: true });
+  });
+
+  const port2 = srv2.address().port;
+  const profilesRes = await rawGet(port2, '/api/team/profiles', { Host: 'story-forge-2.vercel.app' });
+  assert.equal(profilesRes.status, 200);
+  const profilesBody = profilesRes.body;
+  assert.equal(profilesBody.needsSetup, true);
+  assert.equal(profilesBody.needsKey, true);
+
+  const badOrigin = await new Promise((resolve, reject) => {
+    const payload = JSON.stringify({ name: 'Lia', avatar: 'color:0', password: 'frase de teste 123', code: 'vercel-secret' });
+    const req = httpRequest({
+      host: '127.0.0.1', port: port2, path: '/api/team/register', method: 'POST',
+      headers: { Host: 'story-forge-2.vercel.app', Origin: 'https://evil.example', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+    }, res => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+  assert.equal(badOrigin.status, 403);
 });

@@ -532,3 +532,14 @@
   .team-profile-screen form.team-profile-form { grid-template-columns: minmax(0,1fr); gap: 18px; }
   .team-panel .team-mention-options { inset-inline: 10px; }
 }
+html:not([data-team-auth="authenticated"]) .experience-shell,
+html:not([data-team-auth="authenticated"]) #circlePopover,
+html:not([data-team-auth="authenticated"]) #effectsPopover,
+html:not([data-team-auth="authenticated"]) dialog:not(.team-panel) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html:not([data-team-auth="authenticated"]) .team-panel .library-close {
+  display: none;
+}
